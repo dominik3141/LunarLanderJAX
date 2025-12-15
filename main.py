@@ -20,11 +20,12 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
     observations = torch.zeros((B, T, 8))
     rewards = torch.zeros((B, T))
     logits = torch.zeros((B, T, 4))
+    action_taken = torch.zeros((B, T), dtype=torch.int)
     mask = torch.zeros((B, T))
 
     for k in range(num_trajectories):
         # Reset the environment to generate the first observation
-        observation, _ = env.reset(seed=42)
+        observation, _ = env.reset()
         for t in range(max_episode_length - 1):
             mask[k, t] = 1
 
@@ -34,6 +35,7 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
 
             # sample from logits
             action = Categorical(logits=logits_t).sample()
+            action_taken[k, t] = action
 
             # step (transition) through the environment with the action
             # receiving the next observation, reward and if the episode has terminated or truncated
@@ -54,7 +56,7 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
                 mask[k, t + 1] = 1
                 break
 
-    return observations, rewards, logits, mask
+    return observations, rewards, logits, mask, action_taken
 
 
 class Policy(nn.Module):
@@ -74,7 +76,7 @@ class Policy(nn.Module):
         return x
 
 
-def reinforce_loss(observations, logits, rewards, mask) -> Tensor:
+def reinforce_loss(observations, logits, rewards, mask, action_taken) -> Tensor:
     r"""
     Our loss shall depend only on the reward and the logits (with masking).
     Let D be the set of trajectories.
@@ -85,7 +87,9 @@ def reinforce_loss(observations, logits, rewards, mask) -> Tensor:
     """
     returns = rewards.sum(dim=1)  # rewards has shape (B,T)
 
-    loss_tau = -F.log_softmax(logits) * returns.unsqueeze(-1).unsqueeze(-1) * mask.unsqueeze(-1)
+    action_taken_prob = F.log_softmax(logits).gather(-1, action_taken.unsqueeze(-1))
+
+    loss_tau = - action_taken_prob * returns.unsqueeze(-1).unsqueeze(-1) * mask.unsqueeze(-1)
 
     return loss_tau.sum() / mask.sum()
 
@@ -116,10 +120,8 @@ def learn():
     optimizer = torch.optim.SGD(policy.parameters(), lr=learning_rate)
 
     for epoch in range(num_epochs):
-        observations, rewards, logits, mask = collect_trajectories(policy, batch_size)
-        mask = 1 - mask
-
-        policy_loss = reinforce_loss(observations, logits, rewards, mask)
+        observations, rewards, logits, mask, action_taken = collect_trajectories(policy, batch_size)
+        policy_loss = reinforce_loss(observations, logits, rewards, mask, action_taken)
         print(f"Policy loss {policy_loss}")
         optimizer.zero_grad()
         policy_loss.backward()
