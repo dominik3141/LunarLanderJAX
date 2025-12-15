@@ -110,7 +110,7 @@ def learn():
     # some config
     num_epochs = 10
     batch_size = 256
-    learning_rate = 0.01
+    learning_rate = 0.001
 
     policy = Policy()
     optimizer = torch.optim.SGD(policy.parameters(), lr=learning_rate)
@@ -125,10 +125,14 @@ def learn():
         policy_loss.backward()
         optimizer.step()  # \theta_new = \theta = \alpha * \nabla_\theta (\mathscr{L})
 
-    just_play(policy)
+    return policy
+
 
 
 # Initialise the environment
 env = gym.make("LunarLander-v2")
-learn()
+policy = learn()
 env.close()
+plays = 10
+for _ in range(plays):
+    just_play(policy)
