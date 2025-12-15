@@ -117,6 +117,15 @@ class Policy(nn.Module):
 
         return x
 
+def cumsum(rewards) -> Tensor:
+    """
+    Given a reward tensor like [0, 1, 2, 4],
+    returns the accumulated reward after t, so [0, 1, 3, 7]
+    """
+    sdrawer = torch.flip(rewards, dims=[1])
+
+    return torch.flip(torch.cumsum(sdrawer, dim=-1), dims=[1])
+
 
 def reinforce_loss(observations, logits, rewards, mask, action_taken) -> Tensor:
     r"""
@@ -127,11 +136,11 @@ def reinforce_loss(observations, logits, rewards, mask, action_taken) -> Tensor:
     Let \tau in D.
     loss_\tau = - \sum_t \log( \pi_\theta (a_t | s_t) ) R_\tau
     """
-    returns = rewards.sum(dim=1)  # rewards has shape (B,T)
+    returns_after_t = cumsum(rewards) # (B,T)
 
     action_taken_prob = F.log_softmax(logits, dim=-1).gather(-1, action_taken.unsqueeze(-1))
 
-    loss_tau = - action_taken_prob * returns.unsqueeze(-1).unsqueeze(-1) * mask.unsqueeze(-1)
+    loss_tau = - action_taken_prob * returns_after_t.unsqueeze(-1) * mask.unsqueeze(-1)
 
     return loss_tau.sum() / mask.sum()
 
@@ -154,12 +163,12 @@ def just_play(policy):
 
 def learn():
     # some config
-    num_epochs = 20
+    num_epochs = 50
     batch_size = 256
-    learning_rate = 0.005
+    learning_rate = 0.0025
 
     policy = Policy()
-    optimizer = torch.optim.SGD(policy.parameters(), lr=learning_rate)
+    optimizer = torch.optim.Adam(policy.parameters(), lr=learning_rate)
 
     for epoch in range(num_epochs):
         observations, rewards, logits, mask, action_taken = collect_trajectories(policy, batch_size)
