@@ -5,6 +5,40 @@ from torch.distributions import Categorical
 import torch.nn as nn
 import torch.nn.functional as F
 
+def init_nested_list(dims):
+    if len(dims) == 1:
+        return [0] * dims[0]
+    return [init_nested_list(dims[1:]) for _ in range(dims[0])]
+
+def stack_nested_list(nested_list: list) -> Tensor:
+    def find_first_tensor(data):
+        """Recursively searches for the first Tensor to use as a prototype."""
+        for item in data:
+            if isinstance(item, torch.Tensor):
+                return item
+            if isinstance(item, list):
+                result = find_first_tensor(item)
+                if result is not None:
+                    return result
+        return None
+
+    # 1. Auto-detect shape/device from the data itself
+    proto = find_first_tensor(nested_list)
+    if proto is None:
+        # Edge case: All zeros (no data collected). Return scalar zero.
+        return torch.tensor(nested_list)
+
+    # 2. Recursive Stacker with auto-detected prototype
+    def _stack_recursive(data):
+        if isinstance(data[0], list):
+            return torch.stack([_stack_recursive(sublist) for sublist in data])
+
+        return torch.stack([
+            x if isinstance(x, torch.Tensor) else torch.zeros_like(proto)
+            for x in data
+        ])
+
+    return _stack_recursive(nested_list)
 
 def collect_trajectories(policy, num_trajectories) -> Tensor:
     """
@@ -14,34 +48,34 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
     3. The logits
     4. The mask
     """
-    max_episode_length = 300
+    max_episode_length = 1000
 
     B, T = num_trajectories, max_episode_length
-    observations = torch.zeros((B, T, 8))
-    rewards = torch.zeros((B, T))
-    logits = torch.zeros((B, T, 4))
-    action_taken = torch.zeros((B, T), dtype=torch.int)
-    mask = torch.zeros((B, T))
+    observations = init_nested_list([B,T,8])
+    rewards = init_nested_list([B,T])
+    logits = init_nested_list([B,T,4])
+    action_taken = init_nested_list([B,T])
+    mask = init_nested_list([B,T])
 
     for k in range(num_trajectories):
         # Reset the environment to generate the first observation
         observation, _ = env.reset()
         for t in range(max_episode_length - 1):
-            mask[k, t] = 1
+            mask[k][t] = 1
 
             # this is where you would insert your policy
             logits_t = policy(torch.as_tensor(observation))
-            logits[k, t] = logits_t
+            logits[k][t] = logits_t
 
             # sample from logits
             action = Categorical(logits=logits_t).sample()
-            action_taken[k, t] = action
+            action_taken[k][t] = action
 
             # step (transition) through the environment with the action
             # receiving the next observation, reward and if the episode has terminated or truncated
             observation, reward, terminated, truncated, _ = env.step(int(action))
-            observations[k, t] = torch.as_tensor(observation)
-            rewards[k, t] = reward
+            observations[k][t] = torch.as_tensor(observation)
+            rewards[k][t] = reward
 
             # env.render()
 
@@ -52,9 +86,17 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
             # If the episode has ended then we can reset to start a new episode
             if terminated or truncated:
                 observation, _ = env.reset()
-                observations[k, t + 1] = torch.as_tensor(observation)
-                mask[k, t + 1] = 1
+                observations[k][t + 1] = torch.as_tensor(observation)
+                mask[k][t + 1] = 1
                 break
+
+    # stack the nested lists
+    observations = stack_nested_list(observations)
+    rewards = stack_nested_list(rewards)
+    logits = stack_nested_list(logits)
+    mask = stack_nested_list(mask)
+    action_taken = stack_nested_list(action_taken)
+    
 
     return observations, rewards, logits, mask, action_taken
 
@@ -87,7 +129,7 @@ def reinforce_loss(observations, logits, rewards, mask, action_taken) -> Tensor:
     """
     returns = rewards.sum(dim=1)  # rewards has shape (B,T)
 
-    action_taken_prob = F.log_softmax(logits).gather(-1, action_taken.unsqueeze(-1))
+    action_taken_prob = F.log_softmax(logits, dim=-1).gather(-1, action_taken.unsqueeze(-1))
 
     loss_tau = - action_taken_prob * returns.unsqueeze(-1).unsqueeze(-1) * mask.unsqueeze(-1)
 
@@ -112,9 +154,9 @@ def just_play(policy):
 
 def learn():
     # some config
-    num_epochs = 10
+    num_epochs = 20
     batch_size = 256
-    learning_rate = 0.01
+    learning_rate = 0.005
 
     policy = Policy()
     optimizer = torch.optim.SGD(policy.parameters(), lr=learning_rate)
