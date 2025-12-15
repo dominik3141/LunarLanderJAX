@@ -114,7 +114,7 @@ def learn():
     # some config
     num_epochs = 10
     batch_size = 256
-    learning_rate = 0.001
+    learning_rate = 0.01
 
     policy = Policy()
     optimizer = torch.optim.SGD(policy.parameters(), lr=learning_rate)
