@@ -1,0 +1,134 @@
+import gymnasium as gym
+import torch
+from torch import Tensor
+from torch.distributions import Categorical
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def collect_trajectories(policy, num_trajectories) -> Tensor:
+    """
+    We want to collect trajectories and return as seperate tensors:
+    1. The observations
+    2. The rewards
+    3. The logits
+    4. The mask
+    """
+    max_episode_length = 300
+
+    B, T = num_trajectories, max_episode_length
+    observations = torch.zeros((B, T, 8))
+    rewards = torch.zeros((B, T))
+    logits = torch.zeros((B, T, 4))
+    mask = torch.zeros((B, T))
+
+    for k in range(num_trajectories):
+        # Reset the environment to generate the first observation
+        observation, _ = env.reset(seed=42)
+        for t in range(max_episode_length - 1):
+            mask[k, t] = 1
+
+            # this is where you would insert your policy
+            logits_t = policy(torch.as_tensor(observation))
+            logits[k, t] = logits_t
+
+            # sample from logits
+            action = Categorical(logits=logits_t).sample()
+
+            # step (transition) through the environment with the action
+            # receiving the next observation, reward and if the episode has terminated or truncated
+            observation, reward, terminated, truncated, _ = env.step(int(action))
+            observations[k, t] = torch.as_tensor(observation)
+            rewards[k, t] = reward
+
+            # env.render()
+
+            # if last iteration, truncate
+            if t == max_episode_length - 2:
+                truncated = True
+
+            # If the episode has ended then we can reset to start a new episode
+            if terminated or truncated:
+                observation, _ = env.reset()
+                observations[k, t + 1] = torch.as_tensor(observation)
+                mask[k, t + 1] = 1
+                break
+
+    return observations, rewards, logits, mask
+
+
+class Policy(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.lin1 = nn.Linear(8, 128)
+        self.lin2 = nn.Linear(128, 128)
+        self.lin3 = nn.Linear(128, 4)
+
+    def forward(self, x):
+        x = self.lin1(x)
+        x = F.relu(x)
+        x = self.lin2(x)
+        x = F.relu(x)
+        x = self.lin3(x)
+
+        return x
+
+
+def reinforce_loss(observations, logits, rewards, mask) -> Tensor:
+    r"""
+    Our loss shall depend only on the reward and the logits (with masking).
+    Let D be the set of trajectories.
+    loss = - 1/|D| * \sum_{\tau in D} \sum_{t \in \tau} \log( pi_\theta (s_t | a_t) ) R(s_{t+1})
+
+    Let \tau in D.
+    loss_\tau = - \sum_t \log( \pi_\theta (a_t | s_t) ) R_\tau
+    """
+    returns = rewards.sum(dim=1)  # rewards has shape (B,T)
+
+    loss_tau = -F.log_softmax(logits) * returns.unsqueeze(-1).unsqueeze(-1) * mask.unsqueeze(-1)
+
+    return loss_tau.sum() / mask.sum()
+
+def just_play(policy):
+    """
+    Run the trained policy and render the environment at every step.
+    """
+    play_env = gym.make("LunarLander-v2", render_mode="human")
+    policy.eval()
+    with torch.no_grad():
+        observation, _ = play_env.reset()
+        terminated = truncated = False
+        while not (terminated or truncated):
+            play_env.render()
+            logits = policy(torch.as_tensor(observation, dtype=torch.float32))
+            action = int(Categorical(logits=logits).sample().item())
+            observation, _, terminated, truncated, _ = play_env.step(action)
+    play_env.close()
+
+
+def learn():
+    # some config
+    num_epochs = 10
+    batch_size = 256
+    learning_rate = 0.01
+
+    policy = Policy()
+    optimizer = torch.optim.SGD(policy.parameters(), lr=learning_rate)
+
+    for epoch in range(num_epochs):
+        observations, rewards, logits, mask = collect_trajectories(policy, batch_size)
+        mask = 1 - mask
+
+        policy_loss = reinforce_loss(observations, logits, rewards, mask)
+        print(f"Policy loss {policy_loss}")
+        optimizer.zero_grad()
+        policy_loss.backward()
+        optimizer.step()  # \theta_new = \theta = \alpha * \nabla_\theta (\mathscr{L})
+
+    just_play(policy)
+
+
+# Initialise the environment
+env = gym.make("LunarLander-v2")
+learn()
+env.close()
