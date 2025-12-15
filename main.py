@@ -160,10 +160,24 @@ def just_play(policy):
             observation, _, terminated, truncated, _ = play_env.step(action)
     play_env.close()
 
+def save_checkpoint(policy, path="policy_checkpoint.pt"):
+    """
+    Persist the policy weights for later reuse.
+    """
+    torch.save(policy.state_dict(), path)
+
+def load_checkpoint(policy, path="policy_checkpoint.pt"):
+    """
+    Load policy weights from disk into the provided policy instance.
+    """
+    state_dict = torch.load(path, map_location="cpu")
+    policy.load_state_dict(state_dict)
+    return policy
+
 
 def learn():
     # some config
-    num_epochs = 40
+    num_epochs = 80
     batch_size = 512
     learning_rate = 0.01
 
@@ -178,6 +192,7 @@ def learn():
         policy_loss.backward()
         optimizer.step()  # \theta_new = \theta = \alpha * \nabla_\theta (\mathscr{L})
 
+    save_checkpoint(policy)
     return policy
 
 
