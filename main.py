@@ -163,9 +163,9 @@ def just_play(policy):
 
 def learn():
     # some config
-    num_epochs = 50
-    batch_size = 256
-    learning_rate = 0.0025
+    num_epochs = 40
+    batch_size = 512
+    learning_rate = 0.01
 
     policy = Policy()
     optimizer = torch.optim.Adam(policy.parameters(), lr=learning_rate)
