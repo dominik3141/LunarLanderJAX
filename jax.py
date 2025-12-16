@@ -1,7 +1,7 @@
 import gymnasium as gym
 
 env = gym.make(
-    "LunarLander-v2",
+    "LunarLander-v3",
     continuous=False,
     gravity=-10.0,
     enable_wind=True,

@@ -148,7 +148,7 @@ def just_play(policy):
     """
     Run the trained policy and render the environment at every step.
     """
-    play_env = gym.make("LunarLander-v2", render_mode="human")
+    play_env = gym.make("LunarLander-v3", render_mode="human")
     policy.eval()
     with torch.no_grad():
         observation, _ = play_env.reset()
@@ -198,7 +198,7 @@ def learn():
 
 
 # Initialise the environment
-env = gym.make("LunarLander-v2")
+env = gym.make("LunarLander-v3")
 policy = learn()
 env.close()
 plays = 10
