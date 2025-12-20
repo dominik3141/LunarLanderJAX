@@ -100,7 +100,7 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
         tau.rewards[k] = reward
 
         if terminated or truncated:
-            tau.dones[k:] = True
+            tau.dones[k+1:] = True
             break
 
     return tau
