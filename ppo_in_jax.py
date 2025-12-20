@@ -146,17 +146,22 @@ def SGD(params, grads, lr) -> Params:
     return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
 
 
-def advantage(values, rewards, lam, mask, gamma) -> jax.Array:
+def advantage(values, rewards, lam, dones, gamma) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
     So we could do
     A_t = (V_{t+1} - (V_t + R_t))
     which would be the completely bootstrapped advantage.
     """
+    mask = 1 - dones
+
     values_p1 = jnp.concatenate([values[1:], jnp.zeros([1])])
 
     delta = rewards + gamma * values_p1 - values
-    return delta * mask
+
+    advantage = delta * mask
+
+    return advantage
 
 
 def value_loss(returns, values) -> jax.Array:
@@ -187,14 +192,15 @@ def policy_loss(
     return jnp.minimum(surr1, surr2)
 
 
-def loss_fn(gamma, lam, clip_epsilon, params: Params, tau: Trajectory) -> jax.Array:
+def loss_fn(
+    gamma, lam, clip_epsilon, advantages, params: Params, tau: Trajectory
+) -> jax.Array:
     r"""
     Calculate the loss for a given trajectory and parameters.
     """
     mask = 1 - tau.dones
 
     returns = return_t(tau.rewards, mask, gamma)
-    advantages = advantage(tau.values, tau.rewards, lam, mask, gamma)
 
     logits, values = jax.vmap(partial(forward, params))(tau.observations)
 
@@ -224,14 +230,21 @@ class train_config(NamedTuple):
     num_epochs: int
 
 
+def normalize_advantages(advantages: jax.Array, mask) -> jax.Array:
+    mean = jnp.sum(advantages) / (jnp.sum(mask) + 1e-8)
+    std = (jnp.sum((advantages - mean) ** 2) / jnp.sum(mask)) ** (1 / 2)
+
+    return (advantages - mean) / (std + 1e-8)
+
+
 def train(params: Params, config: train_config, key) -> Params:
     env = gym.make(
         "LunarLander-v3",
         continuous=False,
-        gravity=-10.0,
-        enable_wind=True,
-        wind_power=15.0,
-        turbulence_power=1.5,
+        # gravity=-10.0,
+        # enable_wind=True,
+        # wind_power=15.0,
+        # turbulence_power=1.5,
     )
 
     for _ in range(config.num_batches):
@@ -246,9 +259,27 @@ def train(params: Params, config: train_config, key) -> Params:
             # doesn't make sense as long as our gradient is based on all trajectories
             # instead of on just a minibatch
 
+            # calculate advantages
+            advantages = jax.vmap(advantage, in_axes=(0, 0, None, 0, None))(
+                trajectories.values,
+                trajectories.rewards,
+                config.lam,
+                trajectories.dones,
+                config.gamma,
+            )
+            # normalize advantages
+            mask = 1 - trajectories.dones
+            advantages = normalize_advantages(advantages, mask)
+
             def losses_fn(taus, params) -> jax.Array:
                 losses, masks = jax.vmap(
-                    partial(loss_fn, config.gamma, config.lam, config.clip_epsilon),
+                    partial(
+                        loss_fn,
+                        config.gamma,
+                        config.lam,
+                        config.clip_epsilon,
+                        advantages,
+                    ),
                     in_axes=(None, 0),
                 )(params, taus)
 
@@ -268,10 +299,10 @@ def play_and_display(key, params: Params, max_episode_length):
     env = gym.make(
         "LunarLander-v3",
         continuous=False,
-        gravity=-10.0,
-        enable_wind=True,
-        wind_power=15.0,
-        turbulence_power=1.5,
+        # gravity=-10.0,
+        # enable_wind=True,
+        # wind_power=15.0,
+        # turbulence_power=1.5,
         render_mode="human",
     )
 
@@ -288,12 +319,13 @@ config = train_config(
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
-    # learning_rate=0.0003,
-    learning_rate=0.00006,
-    batch_size=32,
-    num_batches=50,
-    num_epochs=10,
+    learning_rate=0.0003,
+    batch_size=16,
+    num_batches=100,
+    num_epochs=30,
 )
+
+print("Training on " + jax.default_backend())
 
 key, subkey = random.split(key)
 initial_params = init_params(subkey, 8, 4)
