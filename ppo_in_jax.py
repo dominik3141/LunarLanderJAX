@@ -194,7 +194,7 @@ def SGD(params, grads, lr) -> Params:
       grads
   )
 
-@jax.jit
+# @jax.jit
 def ppo(tau: Trajectory, params: Params, key, gamma, lam, clip_epsilon, lr) -> tuple[Params, jax.Array]:
   mask = (1-tau.dones)
   returns = return_t(tau.rewards, mask, gamma)
@@ -213,37 +213,48 @@ key = random.key(42)
 env = gym.make(
     "LunarLander-v3",
     continuous=False,
-    #gravity=-10.0,
-    #enable_wind=True,
-    #wind_power=15.0,
-    #turbulence_power=1.5,
+    gravity=-10.0,
+    enable_wind=True,
+    wind_power=15.0,
+    turbulence_power=1.5,
 )
 
 key, subkey = random.split(key)
 params = init_params(subkey, env.observation_space.shape[0], env.action_space.n.item())
 
-losses = []
-for i in range(1000):
-  key, *subkeys = random.split(key, 3)
-  tau = collect_trajectory(env, params, 100, subkeys[0])
-  new_params, loss_val = ppo(tau, params, subkeys[1], 0.95, 1, 1, 0.001)
-  params = new_params
-  if i % 100 == 0 and i>0:
-    print(i)
-    print(jnp.stack(losses)[:-100].mean())
-  losses.append(loss_val)
+# Some config
+MAX_EPISODE_LENGTH = 100
+GAMMA = 0.95
+LAM = 0.95
+CLIP_EPSILON = 0.8
+LEARNING_RATE = 0.001
+TRAINING_STEPS = 1000
 
-def play_and_display():
+# TRAINING
+losses = jnp.zeros(TRAINING_STEPS)
+for i in range(TRAINING_STEPS):
+  key, *subkeys = random.split(key, 3)
+  tau = collect_trajectory(env, params, MAX_EPISODE_LENGTH, subkeys[0])
+  new_params, loss_val = ppo(tau, params, subkeys[1], GAMMA, LAM, CLIP_EPSILON, LEARNING_RATE)
+  params = new_params
+  losses = losses.at[i].set(loss_val)
+  if i % 100 == 0 and i > 0:
+    print(f"Step {i}, Mean Loss (last 100): {losses[i-100:i].mean()}")
+
+# PLAYING
+def play_and_display(key):
     env = gym.make(
         "LunarLander-v3",
         continuous=False,
-        #gravity=-10.0,
-        #enable_wind=True,
-        #wind_power=15.0,
-        #turbulence_power=1.5,
+        gravity=-10.0,
+        enable_wind=True,
+        wind_power=15.0,
+        turbulence_power=1.5,
         render_mode='human',
     )
 
-    collect_trajectory(env, )
+    collect_trajectory(env, params, MAX_EPISODE_LENGTH, key)
 
+key, subkey = random.split(key)
+play_and_display(subkey)
 
