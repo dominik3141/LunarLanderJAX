@@ -168,23 +168,23 @@ def value_loss(returns, values, mask) -> jax.Array:
     masking into account, so
     N = mask.sum()
     """
-    return jnp.sum((returns - values) ** 2) / (jnp.sum(mask) + 1e-8)
+    return (returns - values) ** 2
 
 
 def policy_loss(
     old_log_probs, new_log_probs, advantages, mask, clip_epsilon
 ) -> jax.Array:
     r"""
-    r_\theta = \pi_theta(a_t) / \pi_{old}(a_t)
+    r_{\theta, t} = \pi_theta(a_t) / \pi_{old}(a_t)
 
-    L_{\pi_\theta} = min(r_\theta A_t, clip(r_theta, 1-\epsilon, 1+\epsilon) A_t)
+    L_{\pi_\theta, t} = min(r_\theta A_t, clip(r_theta, 1-\epsilon, 1+\epsilon) A_t)
     """
     r = jnp.exp((new_log_probs - old_log_probs))
 
     surr1 = r * advantages
     surr2 = jnp.clip(r, min=1 - clip_epsilon, max=1 + clip_epsilon) * advantages
 
-    return jnp.sum(jnp.minimum(surr1, surr2)) / (jnp.sum(mask) + 1e-8)
+    return jnp.minimum(surr1, surr2)
 
 
 def loss_fn(gamma, lam, clip_epsilon, params: Params, tau: Trajectory) -> jax.Array:
@@ -210,7 +210,7 @@ def loss_fn(gamma, lam, clip_epsilon, params: Params, tau: Trajectory) -> jax.Ar
     )
     value_loss_val = value_loss(returns, values, mask)
 
-    return 0.5 * value_loss_val - policy_loss_val
+    return (0.5 * value_loss_val - policy_loss_val), mask
 
 
 class train_config(NamedTuple):
@@ -247,12 +247,14 @@ def train(params: Params, config: train_config, key) -> Params:
             # instead of on just a minibatch
 
             def losses_fn(taus, params) -> jax.Array:
-                losses = jax.vmap(
+                losses, masks = jax.vmap(
                     partial(loss_fn, config.gamma, config.lam, config.clip_epsilon),
                     in_axes=(None, 0),
                 )(params, taus)
 
-                return losses.mean()
+                loss = jnp.sum(losses) / (jnp.sum(masks) + 1e-8)
+
+                return loss
 
             loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
             print(loss)
