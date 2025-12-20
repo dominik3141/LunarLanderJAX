@@ -159,7 +159,7 @@ def advantage(values, rewards, lam, mask, gamma) -> jax.Array:
     return delta * mask
 
 
-def value_loss(returns, values, mask) -> jax.Array:
+def value_loss(returns, values) -> jax.Array:
     r"""
     L = 1/N * sum_t (G_t - V_t)^2,
     where N := |\tau|
@@ -208,7 +208,7 @@ def loss_fn(gamma, lam, clip_epsilon, params: Params, tau: Trajectory) -> jax.Ar
     policy_loss_val = policy_loss(
         old_log_probs, new_log_probs, advantages, mask, clip_epsilon
     )
-    value_loss_val = value_loss(returns, values, mask)
+    value_loss_val = value_loss(returns, values)
 
     return (0.5 * value_loss_val - policy_loss_val), mask
 
@@ -252,7 +252,7 @@ def train(params: Params, config: train_config, key) -> Params:
                     in_axes=(None, 0),
                 )(params, taus)
 
-                loss = jnp.sum(losses) / (jnp.sum(masks) + 1e-8)
+                loss = jnp.sum(masks * losses) / (jnp.sum(masks) + 1e-8)
 
                 return loss
 
