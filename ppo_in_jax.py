@@ -26,21 +26,23 @@ Params = dict[str, jax.Array]
 
 
 def init_params(key, obs_dims, action_dims):
-    scale = 1
+    # Use a smaller scale for initialization to prevent large initial logits
+    scale = 0.01
 
     key, *keys = random.split(key, 10)
 
+    # He-style or similar initialization is generally better, but even a small scale helps
     return {
         "w1": scale * random.normal(keys[0], (obs_dims, 32)),
-        "b1": scale * random.normal(keys[1], 32),
+        "b1": jnp.zeros(32),
         "w2": scale * random.normal(keys[2], (32, 16)),
-        "b2": scale * random.normal(keys[3], 16),
+        "b2": jnp.zeros(16),
         # policy head
         "w_pol_head": scale * random.normal(keys[4], (16, action_dims)),
-        "b_pol_head": scale * random.normal(keys[5], action_dims),
+        "b_pol_head": jnp.zeros(action_dims),
         # action head
         "w_value_head": scale * random.normal(keys[6], (16, 1)),
-        "b_value_head": scale * random.normal(keys[7], 1),
+        "b_value_head": jnp.zeros(1),
     }
 
 
@@ -147,7 +149,7 @@ def value_loss(returns, values, mask) -> jax.Array:
     masking into account, so
     N = mask.sum()
     """
-    return jnp.sum((returns - values) ** 2) / jnp.sum(mask)
+    return jnp.sum((returns - values) ** 2) / (jnp.sum(mask) + 1e-8)
 
 
 def policy_loss(
@@ -163,7 +165,7 @@ def policy_loss(
     surr1 = r * advantages
     surr2 = jnp.clip(r, min=1 - clip_epsilon, max=1 + clip_epsilon) * advantages
 
-    return jnp.sum(jnp.minimum(surr1, surr2)) / jnp.sum(mask)
+    return jnp.sum(jnp.minimum(surr1, surr2)) / (jnp.sum(mask) + 1e-8)
 
 
 def loss(
@@ -240,6 +242,7 @@ LAM = 0.95
 CLIP_EPSILON = 0.8
 LEARNING_RATE = 0.001
 TRAINING_STEPS = 1000
+jax.config.update("jax_debug_nans", True)
 
 # TRAINING
 losses = jnp.zeros(TRAINING_STEPS)
