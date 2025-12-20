@@ -140,6 +140,10 @@ def return_t(rewards, mask, gamma) -> jax.Array:
     return G_t
 
 
+def SGD(params, grads, lr) -> Params:
+    return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
+
+
 def advantage(values, rewards, lam, mask, gamma) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
@@ -181,18 +185,21 @@ def policy_loss(
     return jnp.sum(jnp.minimum(surr1, surr2)) / (jnp.sum(mask) + 1e-8)
 
 
-def loss(
-    actions, obs, returns, old_logits, advantages, mask, clip_epsilon, params
-) -> jax.Array:
+def loss_fn(gamma, lam, clip_epsilon, params: Params, tau: Trajectory) -> jax.Array:
+    r"""
+    Calculate the loss for a given trajectory and parameters.
     """
-    This is the loss function that we will later differentiate
-    """
-    logits, values = jax.vmap(partial(forward, params))(obs)
+    mask = 1 - tau.dones
 
-    old_probs = jax.nn.log_softmax(old_logits)
+    returns = return_t(tau.rewards, mask, gamma)
+    advantages = advantage(tau.values, tau.rewards, lam, mask, gamma)
+
+    logits, values = jax.vmap(partial(forward, params))(tau.observations)
+
+    old_probs = jax.nn.log_softmax(tau.logits)
     new_probs = jax.nn.log_softmax(logits)
 
-    actions_indices = jnp.expand_dims(actions, axis=-1)
+    actions_indices = jnp.expand_dims(tau.actions, axis=-1)
     old_log_probs = jnp.take_along_axis(old_probs, actions_indices).squeeze(-1)
     new_log_probs = jnp.take_along_axis(new_probs, actions_indices).squeeze(-1)
 
@@ -202,34 +209,6 @@ def loss(
     value_loss_val = value_loss(returns, values, mask)
 
     return policy_loss_val + value_loss_val
-
-
-def SGD(params, grads, lr) -> Params:
-    return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
-
-
-# @jax.jit
-def ppo(
-    tau: Trajectory, params: Params, key, gamma, lam, clip_epsilon, lr
-) -> tuple[Params, jax.Array]:
-    mask = 1 - tau.dones
-    returns = return_t(tau.rewards, mask, gamma)
-    advantages = advantage(tau.values, tau.rewards, lam, mask, gamma)
-
-    loss_fn_partial = partial(
-        loss,
-        tau.actions,
-        tau.observations,
-        returns,
-        tau.logits,
-        advantages,
-        mask,
-        clip_epsilon,
-    )
-
-    loss_val, grads = jax.value_and_grad(loss_fn_partial)(params)
-
-    return SGD(params, grads, lr), loss_val
 
 
 class train_config(NamedTuple):
@@ -242,7 +221,7 @@ class train_config(NamedTuple):
     num_batches: int
 
 
-def train(params: Params, config: train_config):
+def train(params: Params, config: train_config, key) -> Params:
     env = gym.make(
         "LunarLander-v3",
         continuous=False,
@@ -251,6 +230,23 @@ def train(params: Params, config: train_config):
         wind_power=15.0,
         turbulence_power=1.5,
     )
+
+    key, subkey = random.split(key)
+    trajectories = collect_batch(
+        env, params, config.max_episode_length, subkey, config.batch_size
+    )
+    trajectories = jax.tree.map(lambda *xs: jnp.stack(xs), *trajectories)
+
+    def losses_fn(taus, params) -> jax.Array:
+        losses = jax.vmap(
+            partial(loss_fn, config.gamma, config.lam, config.clip_epsilon, params)
+        )(taus)
+
+        return losses.mean()
+
+    loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
+
+    return SGD(params, grads, config.learning_rate)
 
 
 def play_and_display(key, params: Params, max_episode_length):
@@ -283,23 +279,10 @@ config = train_config(
 )
 
 key, subkey = random.split(key)
-initial_params = init_params(
-    subkey, env.observation_space.shape[0], env.action_space.n.item()
-)
+initial_params = init_params(subkey, 8, 4)
 
-# TRAINING
-# losses = jnp.zeros(TRAINING_STEPS)
-# for i in range(TRAINING_STEPS):
-#     key, *subkeys = random.split(key, 3)
-#     tau = collect_trajectory(env, params, MAX_EPISODE_LENGTH, subkeys[0])
-#     new_params, loss_val = ppo(
-#         tau, params, subkeys[1], GAMMA, LAM, CLIP_EPSILON, LEARNING_RATE
-#     )
-#     params = new_params
-#     losses = losses.at[i].set(loss_val)
-#     if i % 100 == 0 and i > 0:
-#         print(f"Step {i}, Mean Loss (last 100): {losses[i - 100 : i].mean()}")
-
+key, subkey = random.split(key)
+params = train(initial_params, config, subkey)
 
 key, subkey = random.split(key)
 play_and_display(subkey, initial_params, config.max_episode_length)
