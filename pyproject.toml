@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "gymnasium[box2d]==1.2.2",
+    "jax>=0.6.2",
     "pygame>=2.5.0",
 ]
 
