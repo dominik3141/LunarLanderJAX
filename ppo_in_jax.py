@@ -84,8 +84,9 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
     )
 
     observation, info = env.reset()
-    tau.observations[0] = observation
     for k in range(N):
+        tau.observations[k] = observation
+
         action_logits, value = forward(params, observation)
         tau.logits[k] = action_logits
         tau.values[k] = value
@@ -96,7 +97,6 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
         tau.actions[k] = action
 
         observation, reward, terminated, truncated, info = env.step(action)
-        tau.observations[k] = observation
         tau.rewards[k] = reward
 
         if terminated or truncated:
@@ -131,9 +131,10 @@ def return_t(rewards, mask, gamma) -> jax.Array:
 
     rewards_reversed = rewards[::-1]
 
-    G_t, _ = jax.lax.scan(
-        (lambda G_p1, R: (R + gamma * G_p1, R + gamma * G_p1)), 0, rewards_reversed
+    _, G_t = jax.lax.scan(
+        (lambda G_p1, R: (R + gamma * G_p1, R + gamma * G_p1)), 0.0, rewards_reversed
     )
+    G_t = G_t[::-1]
 
     G_t = G_t * mask  # apply masking
 
@@ -200,15 +201,15 @@ def loss_fn(gamma, lam, clip_epsilon, params: Params, tau: Trajectory) -> jax.Ar
     new_probs = jax.nn.log_softmax(logits)
 
     actions_indices = jnp.expand_dims(tau.actions, axis=-1)
-    old_log_probs = jnp.take_along_axis(old_probs, actions_indices).squeeze(-1)
-    new_log_probs = jnp.take_along_axis(new_probs, actions_indices).squeeze(-1)
+    old_log_probs = jnp.take_along_axis(old_probs, actions_indices, axis=-1).squeeze(-1)
+    new_log_probs = jnp.take_along_axis(new_probs, actions_indices, axis=-1).squeeze(-1)
 
     policy_loss_val = policy_loss(
         old_log_probs, new_log_probs, advantages, mask, clip_epsilon
     )
     value_loss_val = value_loss(returns, values, mask)
 
-    return policy_loss_val + value_loss_val
+    return 0.5 * value_loss_val - policy_loss_val
 
 
 class train_config(NamedTuple):
@@ -240,8 +241,9 @@ def train(params: Params, config: train_config, key) -> Params:
 
         def losses_fn(taus, params) -> jax.Array:
             losses = jax.vmap(
-                partial(loss_fn, config.gamma, config.lam, config.clip_epsilon, params)
-            )(taus)
+                partial(loss_fn, config.gamma, config.lam, config.clip_epsilon),
+                in_axes=(None, 0)
+            )(params, taus)
 
             return losses.mean()
 
@@ -273,12 +275,12 @@ key = random.key(42)
 
 # CONFIG
 config = train_config(
-    max_episode_length=100,
-    gamma=0.95,
+    max_episode_length=300,
+    gamma=0.99,
     lam=0.95,
-    clip_epsilon=0.8,
-    learning_rate=0.001,
-    batch_size=32,
+    clip_epsilon=0.2,
+    learning_rate=0.0003,
+    batch_size=64,
     num_batches=30,
 )
 
