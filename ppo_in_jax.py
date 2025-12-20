@@ -33,15 +33,15 @@ def init_params(key, obs_dims, action_dims):
 
     # He-style or similar initialization is generally better, but even a small scale helps
     return {
-        "w1": scale * random.normal(keys[0], (obs_dims, 32)),
-        "b1": jnp.zeros(32),
-        "w2": scale * random.normal(keys[2], (32, 16)),
-        "b2": jnp.zeros(16),
+        "w1": scale * random.normal(keys[0], (obs_dims, 128)),
+        "b1": jnp.zeros(128),
+        "w2": scale * random.normal(keys[2], (128, 128)),
+        "b2": jnp.zeros(128),
         # policy head
-        "w_pol_head": scale * random.normal(keys[4], (16, action_dims)),
+        "w_pol_head": scale * random.normal(keys[4], (128, action_dims)),
         "b_pol_head": jnp.zeros(action_dims),
         # action head
-        "w_value_head": scale * random.normal(keys[6], (16, 1)),
+        "w_value_head": scale * random.normal(keys[6], (128, 1)),
         "b_value_head": jnp.zeros(1),
     }
 
@@ -100,7 +100,7 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
         tau.rewards[k] = reward
 
         if terminated or truncated:
-            tau.dones[k+1:] = True
+            tau.dones[k + 1 :] = True
             break
 
     return tau
@@ -115,7 +115,7 @@ def collect_batch(
     taus = []
     for _ in range(num_trajectories):
         key, subkey = random.split(key)
-        tau = collect_trajectory(env, params, max_episode_length, key)
+        tau = collect_trajectory(env, params, max_episode_length, subkey)
         taus.append(tau)
     return taus
 
@@ -302,4 +302,4 @@ key, subkey = random.split(key)
 params = train(initial_params, config, subkey)
 
 key, subkey = random.split(key)
-play_and_display(subkey, initial_params, config.max_episode_length)
+play_and_display(subkey, params, config.max_episode_length)
