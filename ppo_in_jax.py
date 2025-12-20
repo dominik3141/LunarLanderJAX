@@ -231,22 +231,26 @@ def train(params: Params, config: train_config, key) -> Params:
         turbulence_power=1.5,
     )
 
-    key, subkey = random.split(key)
-    trajectories = collect_batch(
-        env, params, config.max_episode_length, subkey, config.batch_size
-    )
-    trajectories = jax.tree.map(lambda *xs: jnp.stack(xs), *trajectories)
+    for _ in range(config.num_batches):
+        key, subkey = random.split(key)
+        trajectories = collect_batch(
+            env, params, config.max_episode_length, subkey, config.batch_size
+        )
+        trajectories = jax.tree.map(lambda *xs: jnp.stack(xs), *trajectories)
 
-    def losses_fn(taus, params) -> jax.Array:
-        losses = jax.vmap(
-            partial(loss_fn, config.gamma, config.lam, config.clip_epsilon, params)
-        )(taus)
+        def losses_fn(taus, params) -> jax.Array:
+            losses = jax.vmap(
+                partial(loss_fn, config.gamma, config.lam, config.clip_epsilon, params)
+            )(taus)
 
-        return losses.mean()
+            return losses.mean()
 
-    loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
+        loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
+        print(loss)
 
-    return SGD(params, grads, config.learning_rate)
+        params = SGD(params, grads, config.learning_rate)
+
+    return params
 
 
 def play_and_display(key, params: Params, max_episode_length):
