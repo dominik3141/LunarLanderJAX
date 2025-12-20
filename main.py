@@ -5,10 +5,12 @@ from torch.distributions import Categorical
 import torch.nn as nn
 import torch.nn.functional as F
 
+
 def init_nested_list(dims):
     if len(dims) == 1:
         return [0] * dims[0]
     return [init_nested_list(dims[1:]) for _ in range(dims[0])]
+
 
 def stack_nested_list(nested_list: list) -> Tensor:
     def find_first_tensor(data):
@@ -33,12 +35,15 @@ def stack_nested_list(nested_list: list) -> Tensor:
         if isinstance(data[0], list):
             return torch.stack([_stack_recursive(sublist) for sublist in data])
 
-        return torch.stack([
-            x if isinstance(x, torch.Tensor) else torch.zeros_like(proto)
-            for x in data
-        ])
+        return torch.stack(
+            [
+                x if isinstance(x, torch.Tensor) else torch.zeros_like(proto)
+                for x in data
+            ]
+        )
 
     return _stack_recursive(nested_list)
+
 
 def collect_trajectories(policy, num_trajectories) -> Tensor:
     """
@@ -51,11 +56,11 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
     max_episode_length = 1000
 
     B, T = num_trajectories, max_episode_length
-    observations = init_nested_list([B,T,8])
-    rewards = init_nested_list([B,T])
-    logits = init_nested_list([B,T,4])
-    action_taken = init_nested_list([B,T])
-    mask = init_nested_list([B,T])
+    observations = init_nested_list([B, T, 8])
+    rewards = init_nested_list([B, T])
+    logits = init_nested_list([B, T, 4])
+    action_taken = init_nested_list([B, T])
+    mask = init_nested_list([B, T])
 
     for k in range(num_trajectories):
         # Reset the environment to generate the first observation
@@ -96,7 +101,6 @@ def collect_trajectories(policy, num_trajectories) -> Tensor:
     logits = stack_nested_list(logits)
     mask = stack_nested_list(mask)
     action_taken = stack_nested_list(action_taken)
-    
 
     return observations, rewards, logits, mask, action_taken
 
@@ -117,6 +121,7 @@ class Policy(nn.Module):
 
         return x
 
+
 def cumsum(rewards) -> Tensor:
     """
     Given a reward tensor like [0, 1, 2, 4],
@@ -136,13 +141,16 @@ def reinforce_loss(observations, logits, rewards, mask, action_taken) -> Tensor:
     Let \tau in D.
     loss_\tau = - \sum_t \log( \pi_\theta (a_t | s_t) ) R_\tau
     """
-    returns_after_t = cumsum(rewards) # (B,T)
+    returns_after_t = cumsum(rewards)  # (B,T)
 
-    action_taken_prob = F.log_softmax(logits, dim=-1).gather(-1, action_taken.unsqueeze(-1))
+    action_taken_prob = F.log_softmax(logits, dim=-1).gather(
+        -1, action_taken.unsqueeze(-1)
+    )
 
-    loss_tau = - action_taken_prob * returns_after_t.unsqueeze(-1) * mask.unsqueeze(-1)
+    loss_tau = -action_taken_prob * returns_after_t.unsqueeze(-1) * mask.unsqueeze(-1)
 
     return loss_tau.sum() / mask.sum()
+
 
 def just_play(policy):
     """
@@ -160,11 +168,13 @@ def just_play(policy):
             observation, _, terminated, truncated, _ = play_env.step(action)
     play_env.close()
 
+
 def save_checkpoint(policy, path="policy_checkpoint.pt"):
     """
     Persist the policy weights for later reuse.
     """
     torch.save(policy.state_dict(), path)
+
 
 def load_checkpoint(policy, path="policy_checkpoint.pt"):
     """
@@ -185,7 +195,9 @@ def learn():
     optimizer = torch.optim.Adam(policy.parameters(), lr=learning_rate)
 
     for epoch in range(num_epochs):
-        observations, rewards, logits, mask, action_taken = collect_trajectories(policy, batch_size)
+        observations, rewards, logits, mask, action_taken = collect_trajectories(
+            policy, batch_size
+        )
         policy_loss = reinforce_loss(observations, logits, rewards, mask, action_taken)
         print(f"Policy loss {policy_loss}")
         optimizer.zero_grad()
@@ -194,7 +206,6 @@ def learn():
 
     save_checkpoint(policy)
     return policy
-
 
 
 # Initialise the environment

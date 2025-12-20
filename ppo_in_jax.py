@@ -106,6 +106,19 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
     return tau
 
 
+def collect_batch(
+    env, params: Params, max_episode_length, key, num_trajectories
+) -> list[Trajectory]:
+    """
+    We should utilize at least some parallelization here.
+    """
+    taus = []
+    for _ in range(num_trajectories):
+        tau = collect_trajectory(env, params, max_episode_length, key)
+        taus.append(tau)
+    return taus
+
+
 def return_t(rewards, mask, gamma) -> jax.Array:
     r"""
     We want to calculate the discounted return after timestep t, so
@@ -219,47 +232,28 @@ def ppo(
     return SGD(params, grads, lr), loss_val
 
 
-"""### Testing space"""
+class train_config(NamedTuple):
+    max_episode_length: int
+    gamma: float
+    lam: float
+    clip_epsilon: float
+    learning_rate: float
+    batch_size: int
+    num_batches: int
 
-key = random.key(42)
 
-env = gym.make(
-    "LunarLander-v3",
-    continuous=False,
-    gravity=-10.0,
-    enable_wind=True,
-    wind_power=15.0,
-    turbulence_power=1.5,
-)
-
-key, subkey = random.split(key)
-params = init_params(subkey, env.observation_space.shape[0], env.action_space.n.item())
-
-# Some config
-MAX_EPISODE_LENGTH = 100
-GAMMA = 0.95
-LAM = 0.95
-CLIP_EPSILON = 0.8
-LEARNING_RATE = 0.001
-TRAINING_STEPS = 1000
-jax.config.update("jax_debug_nans", True)
-
-# TRAINING
-losses = jnp.zeros(TRAINING_STEPS)
-for i in range(TRAINING_STEPS):
-    key, *subkeys = random.split(key, 3)
-    tau = collect_trajectory(env, params, MAX_EPISODE_LENGTH, subkeys[0])
-    new_params, loss_val = ppo(
-        tau, params, subkeys[1], GAMMA, LAM, CLIP_EPSILON, LEARNING_RATE
+def train(params: Params, config: train_config):
+    env = gym.make(
+        "LunarLander-v3",
+        continuous=False,
+        gravity=-10.0,
+        enable_wind=True,
+        wind_power=15.0,
+        turbulence_power=1.5,
     )
-    params = new_params
-    losses = losses.at[i].set(loss_val)
-    if i % 100 == 0 and i > 0:
-        print(f"Step {i}, Mean Loss (last 100): {losses[i - 100 : i].mean()}")
 
 
-# PLAYING
-def play_and_display(key):
+def play_and_display(key, params: Params, max_episode_length):
     env = gym.make(
         "LunarLander-v3",
         continuous=False,
@@ -270,8 +264,42 @@ def play_and_display(key):
         render_mode="human",
     )
 
-    collect_trajectory(env, params, MAX_EPISODE_LENGTH, key)
+    collect_trajectory(env, params, max_episode_length, key)
+
+
+"""### Testing space"""
+
+key = random.key(42)
+
+# CONFIG
+config = train_config(
+    max_episode_length=100,
+    gamma=0.95,
+    lam=0.95,
+    clip_epsilon=0.8,
+    learning_rate=0.001,
+    batch_size=32,
+    num_batches=30,
+)
+
+key, subkey = random.split(key)
+initial_params = init_params(
+    subkey, env.observation_space.shape[0], env.action_space.n.item()
+)
+
+# TRAINING
+# losses = jnp.zeros(TRAINING_STEPS)
+# for i in range(TRAINING_STEPS):
+#     key, *subkeys = random.split(key, 3)
+#     tau = collect_trajectory(env, params, MAX_EPISODE_LENGTH, subkeys[0])
+#     new_params, loss_val = ppo(
+#         tau, params, subkeys[1], GAMMA, LAM, CLIP_EPSILON, LEARNING_RATE
+#     )
+#     params = new_params
+#     losses = losses.at[i].set(loss_val)
+#     if i % 100 == 0 and i > 0:
+#         print(f"Step {i}, Mean Loss (last 100): {losses[i - 100 : i].mean()}")
 
 
 key, subkey = random.split(key)
-play_and_display(subkey)
+play_and_display(subkey, initial_params, config.max_episode_length)
