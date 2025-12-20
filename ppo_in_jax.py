@@ -114,6 +114,7 @@ def collect_batch(
     """
     taus = []
     for _ in range(num_trajectories):
+        key, subkey = random.split(key)
         tau = collect_trajectory(env, params, max_episode_length, key)
         taus.append(tau)
     return taus
@@ -220,6 +221,7 @@ class train_config(NamedTuple):
     learning_rate: float
     batch_size: int
     num_batches: int
+    num_epochs: int
 
 
 def train(params: Params, config: train_config, key) -> Params:
@@ -239,18 +241,23 @@ def train(params: Params, config: train_config, key) -> Params:
         )
         trajectories = jax.tree.map(lambda *xs: jnp.stack(xs), *trajectories)
 
-        def losses_fn(taus, params) -> jax.Array:
-            losses = jax.vmap(
-                partial(loss_fn, config.gamma, config.lam, config.clip_epsilon),
-                in_axes=(None, 0)
-            )(params, taus)
+        for epoch in range(config.num_epochs):
+            # shuffle trajectories
+            # doesn't make sense as long as our gradient is based on all trajectories
+            # instead of on just a minibatch
 
-            return losses.mean()
+            def losses_fn(taus, params) -> jax.Array:
+                losses = jax.vmap(
+                    partial(loss_fn, config.gamma, config.lam, config.clip_epsilon),
+                    in_axes=(None, 0),
+                )(params, taus)
 
-        loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
-        print(loss)
+                return losses.mean()
 
-        params = SGD(params, grads, config.learning_rate)
+            loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
+            print(loss)
+
+            params = SGD(params, grads, config.learning_rate)
 
     return params
 
@@ -279,9 +286,11 @@ config = train_config(
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
-    learning_rate=0.0003,
-    batch_size=64,
-    num_batches=30,
+    # learning_rate=0.0003,
+    learning_rate=0.00006,
+    batch_size=32,
+    num_batches=50,
+    num_epochs=10,
 )
 
 key, subkey = random.split(key)
