@@ -286,14 +286,17 @@ def train(params: Params, config: train_config, key) -> Params:
 
             def losses_fn(taus, params) -> jax.Array:
                 losses, masks = jax.vmap(
-                    partial(
-                        loss_fn,
-                        config.gamma,
-                        config.lam,
-                        config.clip_epsilon,
-                    ),
-                    in_axes=(0, None, 0, 0),
-                )(advantages, params, taus, returns_t)
+                    loss_fn,
+                    in_axes=(None, None, None, 0, None, 0, 0),
+                )(
+                    config.gamma,
+                    config.lam,
+                    config.clip_epsilon,
+                    advantages,
+                    params,
+                    taus,
+                    returns_t,
+                )
 
                 loss = jnp.sum(masks * losses) / (jnp.sum(masks) + 1e-8)
 
