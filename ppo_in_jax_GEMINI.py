@@ -17,10 +17,13 @@ from functools import partial
 import sys
 from typing import NamedTuple
 
+
 def relu(x: jax.Array) -> jax.Array:
     return jnp.maximum(0, x)
 
+
 Params = dict[str, jax.Array]
+
 
 def init_params(key, obs_dims, action_dims):
     key, *keys = random.split(key, 10)
@@ -35,6 +38,7 @@ def init_params(key, obs_dims, action_dims):
         "b_value_head": jnp.zeros(1),
     }
 
+
 def forward(params, x) -> tuple[jax.Array, jax.Array]:
     l1 = relu(x @ params["w1"] + params["b1"])
     l2 = relu(l1 @ params["w2"] + params["b2"])
@@ -44,6 +48,7 @@ def forward(params, x) -> tuple[jax.Array, jax.Array]:
 
     return policy_out, value_out.squeeze(-1)
 
+
 class Trajectory(NamedTuple):
     observations: np.ndarray
     rewards: np.ndarray
@@ -52,6 +57,7 @@ class Trajectory(NamedTuple):
     dones: np.ndarray
     values: np.ndarray
     mask: np.ndarray
+
 
 def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajectory:
     N = max_episode_length
@@ -81,7 +87,7 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
         tau.actions[k] = action
 
         observation, reward, terminated, truncated, info = env.step(action)
-        tau.rewards[k] = reward * 0.1 # Scale rewards
+        tau.rewards[k] = reward * 0.1  # Scale rewards
 
         if terminated or truncated:
             tau.dones[k] = 1.0
@@ -90,6 +96,7 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
             break
 
     return tau
+
 
 def collect_batch(
     env, params: Params, max_episode_length, key, num_trajectories
@@ -101,55 +108,59 @@ def collect_batch(
         taus.append(tau)
     return taus
 
+
 def calculate_gae(rewards, values, dones, gamma, lam) -> tuple[jax.Array, jax.Array]:
     N = rewards.shape[0]
     next_values = jnp.concatenate([values[1:], jnp.zeros(1)])
-    
+
     deltas = rewards + gamma * next_values * (1 - dones) - values
-    
+
     def scan_fn(gae_next, input_):
         delta, done = input_
         gae = delta + gamma * lam * (1 - done) * gae_next
         return gae, gae
 
-    _, advantages = jax.lax.scan(
-        scan_fn,
-        0.0,
-        (deltas,dones),
-        reverse=True
-    )
-    
+    _, advantages = jax.lax.scan(scan_fn, 0.0, (deltas, dones), reverse=True)
+
     targets = advantages + values
     return advantages, targets
+
 
 def init_adam(params):
     m = jax.tree.map(jnp.zeros_like, params)
     v = jax.tree.map(jnp.zeros_like, params)
     return (m, v)
 
+
 def update_adam(params, grads, opt_state, lr, step, beta1=0.9, beta2=0.999, eps=1e-8):
     m, v = opt_state
-    
+
     m = jax.tree.map(lambda m_i, g_i: beta1 * m_i + (1 - beta1) * g_i, m, grads)
-    v = jax.tree.map(lambda v_i, g_i: beta2 * v_i + (1 - beta2) * (g_i ** 2), v, grads)
-    
+    v = jax.tree.map(lambda v_i, g_i: beta2 * v_i + (1 - beta2) * (g_i**2), v, grads)
+
     m_hat = jax.tree.map(lambda m_i: m_i / (1 - beta1 ** (step + 1)), m)
     v_hat = jax.tree.map(lambda v_i: v_i / (1 - beta2 ** (step + 1)), v)
-    
-    params = jax.tree.map(lambda p_i, m_h, v_h: p_i - lr * m_h / (jnp.sqrt(v_h) + eps), params, m_hat, v_hat)
-    
+
+    params = jax.tree.map(
+        lambda p_i, m_h, v_h: p_i - lr * m_h / (jnp.sqrt(v_h) + eps),
+        params,
+        m_hat,
+        v_hat,
+    )
+
     return params, (m, v)
+
 
 def value_loss_t(targets, values) -> jax.Array:
     return (targets - values) ** 2
 
-def policy_loss_t(
-    old_log_probs, new_log_probs, advantages, clip_epsilon
-) -> jax.Array:
+
+def policy_loss_t(old_log_probs, new_log_probs, advantages, clip_epsilon) -> jax.Array:
     r = jnp.exp((new_log_probs - old_log_probs))
     surr1 = r * advantages
     surr2 = jnp.clip(r, min=1 - clip_epsilon, max=1 + clip_epsilon) * advantages
     return jnp.minimum(surr1, surr2)
+
 
 def loss_fn(
     clip_epsilon,
@@ -179,8 +190,9 @@ def loss_fn(
     value_loss_val = value_loss_t(targets, values)
 
     entropy_coef = 0.01
-    total_loss = (0.5 * value_loss_val - policy_loss_val - entropy_coef * entropy)
+    total_loss = 0.5 * value_loss_val - policy_loss_val - entropy_coef * entropy
     return total_loss, mask
+
 
 class train_config(NamedTuple):
     max_episode_length: int
@@ -192,6 +204,7 @@ class train_config(NamedTuple):
     num_batches: int
     num_epochs: int
 
+
 def normalize_advantages(advantages: jax.Array, mask) -> jax.Array:
     masked_ops = advantages * mask
     count = jnp.sum(mask) + 1e-8
@@ -200,9 +213,10 @@ def normalize_advantages(advantages: jax.Array, mask) -> jax.Array:
     std = jnp.sqrt(var)
     return ((advantages - mean) / (std + 1e-8)) * mask
 
+
 def train(params: Params, config: train_config, key) -> Params:
     env = gym.make("LunarLander-v3", continuous=False)
-    
+
     opt_state = init_adam(params)
     step_count = 0
 
@@ -220,10 +234,11 @@ def train(params: Params, config: train_config, key) -> Params:
             config.gamma,
             config.lam,
         )
-        
+
         advantages = normalize_advantages(advantages, trajectories.mask)
 
         for epoch in range(config.num_epochs):
+
             def losses_fn(taus, advs, targs, params) -> jax.Array:
                 losses, masks = jax.vmap(
                     partial(loss_fn, config.clip_epsilon),
@@ -236,15 +251,18 @@ def train(params: Params, config: train_config, key) -> Params:
             loss, grads = jax.value_and_grad(losses_fn, argnums=3)(
                 trajectories, advantages, targets, params
             )
-            
-            params, opt_state = update_adam(params, grads, opt_state, config.learning_rate, step_count)
+
+            params, opt_state = update_adam(
+                params, grads, opt_state, config.learning_rate, step_count
+            )
             step_count += 1
-        
+
         total_rewards = jnp.sum(trajectories.rewards * trajectories.mask, axis=1)
-        mean_reward = jnp.mean(total_rewards)
-        print(f"Batch {i+1}, Loss: {loss:.4f}, Mean Reward: {mean_reward:.2f}")
+        mean_reward = jnp.mean(total_rewards) * 10.0  # Unscale for display
+        print(f"Batch {i + 1}, Loss: {loss:.4f}, Mean Reward: {mean_reward:.2f}")
 
     return params
+
 
 def play_and_display(key, params: Params, max_episode_length):
     try:
@@ -253,8 +271,9 @@ def play_and_display(key, params: Params, max_episode_length):
         env = gym.make("LunarLander-v3", continuous=False)
 
     tau = collect_trajectory(env, params, max_episode_length, key)
-    total_reward = np.sum(tau.rewards * tau.mask)
-    print(f"\nEpisode finished. Total Reward (Scaled): {total_reward:.2f}")
+    total_reward = np.sum(tau.rewards * tau.mask) * 10.0  # Unscale for display
+    print(f"\nEpisode finished. Total Reward: {total_reward:.2f}")
+
 
 if __name__ == "__main__":
     key = random.key(42)
@@ -264,7 +283,7 @@ if __name__ == "__main__":
         gamma=0.99,
         lam=0.95,
         clip_epsilon=0.2,
-        learning_rate=0.0003, # Adam works well with 3e-4
+        learning_rate=0.0003,
         batch_size=64,
         num_batches=300,
         num_epochs=4,

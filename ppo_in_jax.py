@@ -147,18 +147,21 @@ def SGD(params, grads, lr) -> Params:
 def advantage_t(values_t, rewards_t, lam, dones_t, gamma, returns_t) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
-    So we could do
-    A_t = (V_{t+1} - (V_t + R_t))
-    which would be the completely bootstrapped advantage.
     """
     mask = 1 - dones_t
 
     values_p1 = jnp.concatenate([values_t[1:], jnp.zeros([1])])
 
-    delta_t = (rewards_t + gamma * (lam * values_p1 + (1 - lam) * returns_t)) - values_t
-    delta_t = delta_t * mask
+    delta_t = mask * (rewards_t + gamma * values_p1 - values_t)
 
-    return delta_t
+    _, A_t = jax.lax.scan(
+        (lambda A_p1, delta: (delta + gamma * lam * A_p1, delta + gamma * lam * A_p1)),
+        0,
+        delta_t,
+        reverse=True,
+    )
+
+    return mask * A_t
 
 
 def value_loss_t(returns, values) -> jax.Array:
@@ -260,7 +263,10 @@ def train(params: Params, config: train_config, key) -> Params:
             # doesn't make sense as long as our gradient is based on all trajectories
             # instead of on just a minibatch
 
-            returns_t = return_t(trajectories.rewards, trajectories.dones, config.gamma)
+            returns_t = jax.vmap(
+                return_t,
+                in_axes=(0, 0, None),
+            )(trajectories.rewards, trajectories.dones, config.gamma)
 
             # calculate advantages
             advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None, 0))(

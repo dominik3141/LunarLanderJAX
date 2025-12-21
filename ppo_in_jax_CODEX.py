@@ -245,6 +245,14 @@ def SGD(params, grads, lr) -> Params:
     return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
 
 
+def clip_grads(grads, max_norm: float):
+    norm = jnp.sqrt(
+        sum([jnp.sum(jnp.square(g)) for g in jax.tree_util.tree_leaves(grads)])
+    )
+    scale = jnp.minimum(1.0, max_norm / (norm + 1e-6))
+    return jax.tree.map(lambda g: g * scale, grads)
+
+
 def advantage(values, rewards, lam, dones, gamma, last_value) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
@@ -421,6 +429,7 @@ def train(params: Params, config: train_config, key) -> Params:
                 mb_idx = idx[start:end]
                 minibatch = {k: v[mb_idx] for k, v in flat.items()}
                 loss, grads = loss_grad_fn(params, minibatch)
+                grads = clip_grads(grads, 0.5)
                 params = SGD(params, grads, config.learning_rate)
 
         if batch_idx % 20 == 0:
@@ -496,7 +505,9 @@ def flatten_rollout(trajectories: Trajectory, advantages: jax.Array, gamma: floa
     flat = {
         "obs": trajectories.observations.reshape((B * T, -1)),
         "actions": trajectories.actions.reshape((B * T,)),
-        "old_logits": trajectories.logits.reshape((B * T, trajectories.logits.shape[-1])),
+        "old_logits": trajectories.logits.reshape(
+            (B * T, trajectories.logits.shape[-1])
+        ),
         "returns": returns.reshape((B * T,)),
         "advantages": advantages.reshape((B * T,)),
         "mask": mask.reshape((B * T,)),
@@ -519,7 +530,9 @@ def ppo_batch_loss(params: Params, batch, clip_epsilon, entropy_coef):
 
     ratios = jnp.exp(new_log_probs - old_log_probs)
     surr1 = ratios * batch["advantages"]
-    surr2 = jnp.clip(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * batch["advantages"]
+    surr2 = (
+        jnp.clip(ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon) * batch["advantages"]
+    )
     policy_loss_val = jnp.minimum(surr1, surr2)
 
     value_loss_val = (batch["returns"] - values) ** 2
@@ -527,7 +540,9 @@ def ppo_batch_loss(params: Params, batch, clip_epsilon, entropy_coef):
     entropy = -jnp.sum(jnp.exp(new_log_probs_all) * new_log_probs_all, axis=-1)
 
     mask = batch["mask"]
-    masked_loss = mask * (0.5 * value_loss_val - policy_loss_val - entropy_coef * entropy)
+    masked_loss = mask * (
+        0.5 * value_loss_val - policy_loss_val - entropy_coef * entropy
+    )
     denom = jnp.sum(mask) + 1e-8
     return jnp.sum(masked_loss) / denom
 
@@ -557,7 +572,7 @@ config = train_config(
     lam=0.95,
     clip_epsilon=0.2,
     entropy_coef=0.01,
-    learning_rate=0.0003,
+    learning_rate=0.00025,
     batch_size=32,
     num_batches=800,
     num_epochs=4,
