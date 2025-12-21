@@ -14,6 +14,7 @@ import gymnasium as gym
 import numpy as np
 from functools import partial
 import sys
+from jax.typing import PyTree
 
 
 def relu(x: jax.Array) -> jax.Array:
@@ -142,6 +143,53 @@ def return_t(rewards, mask, gamma) -> jax.Array:
 
 def SGD(params, grads, lr) -> Params:
     return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
+
+
+class AdamState(NamedTuple):
+    m_t: PyTree  # same shape as parameters
+    v_t: PyTree  # same shape as parameters
+    t: jax.Array  # just the timestep
+
+
+def init_adam(params: Params) -> AdamState:
+    m_t = jax.tree.map((lambda param: jnp.zeros(param.shape)), params)
+
+    v_t = jax.tree.map((lambda param: jnp.zeros(param.shape)), params)
+
+    return AdamState(m_t=m_t, v_t=v_t, t=jnp.array(0))
+
+
+def step_adam(
+    params, grads, state, beta_1, beta_2, epsilon, alpha
+) -> tuple[Params, AdamState]:
+    # we need the newest timestep for all calculations
+    t = state.t + 1
+
+    m_t = jax.tree.map(
+        (lambda m_t_m1, g_t: beta_1 * m_t_m1 + (1 - beta_1) * g_t), state.m_t, grads
+    )
+
+    v_t = jax.tree.map(
+        (lambda v_t_m1, g_t: beta_2 * v_t_m1 + (1 - beta_2) * jnp.square(g_t)),
+        state.v_t,
+        grads,
+    )
+
+    m_head_t = jax.tree.map(lambda m_t_leaf: m_t_leaf / (1 - jnp.power(beta_1, t)), m_t)
+
+    v_head_t = jax.tree.map(lambda v_t_leaf: v_t_leaf / (1 - jnp.power(beta_2, t)), v_t)
+
+    new_params = jax.tree.map(
+        (
+            lambda param, m_head_t, v_head_t: param
+            - alpha * (m_head_t / (jnp.sqrt(v_head_t) + epsilon))
+        ),
+        params,
+        m_head_t,
+        v_head_t,
+    )
+
+    return new_params, AdamState(m_t=m_t, v_t=v_t, t=t)
 
 
 def advantage_t(values_t, rewards_t, lam, dones_t, gamma) -> jax.Array:
