@@ -251,35 +251,38 @@ def train(params: Params, config: train_config, key) -> Params:
         # turbulence_power=1.5,
     )
 
-    for _ in range(config.num_batches):
+    for batch in range(config.num_batches):
         key, subkey = random.split(key)
         trajectories = collect_batch(
             env, params, config.max_episode_length, subkey, config.batch_size
         )
         trajectories = jax.tree.map(lambda *xs: jnp.stack(xs), *trajectories)
 
+        mask = 1 - trajectories.dones
+
+        # calculate and print average reward
+        avg_reward = jnp.sum(trajectories.rewards) / (jnp.sum(mask) + 1e-8)
+        print(f"Batch {batch}: Average reward = {avg_reward}")
+
+        # calculate returns
+        returns_t = jax.vmap(
+            return_t,
+            in_axes=(0, 0, None),
+        )(trajectories.rewards, mask, config.gamma)
+
+        # calculate advantages
+        advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None))(
+            trajectories.values,
+            trajectories.rewards,
+            config.lam,
+            trajectories.dones,
+            config.gamma,
+        )
+        # normalize advantages
+        advantages = normalize_advantages(advantages, mask)
+
+        # LEARN MULTIPLE TIMES FROM SAME TRAJECTORIES
         for epoch in range(config.num_epochs):
-            mask = 1 - trajectories.dones
-
-            # shuffle trajectories
-            # doesn't make sense as long as our gradient is based on all trajectories
-            # instead of on just a minibatch
-
-            returns_t = jax.vmap(
-                return_t,
-                in_axes=(0, 0, None),
-            )(trajectories.rewards, mask, config.gamma)
-
-            # calculate advantages
-            advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None))(
-                trajectories.values,
-                trajectories.rewards,
-                config.lam,
-                trajectories.dones,
-                config.gamma,
-            )
-            # normalize advantages
-            advantages = normalize_advantages(advantages, mask)
 
             def losses_fn(taus, params) -> jax.Array:
                 losses, masks = jax.vmap(
