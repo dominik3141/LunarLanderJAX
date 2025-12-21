@@ -14,7 +14,9 @@ import gymnasium as gym
 import numpy as np
 from functools import partial
 import sys
-from jax.typing import PyTree
+from typing import Any, NamedTuple
+
+PyTree = Any
 
 
 def relu(x: jax.Array) -> jax.Array:
@@ -53,9 +55,6 @@ def forward(params, x) -> tuple[jax.Array, jax.Array]:
     value_out = l2 @ params["w_value_head"] + params["b_value_head"]
 
     return policy_out, value_out.squeeze(-1)
-
-
-from typing import NamedTuple
 
 
 class Trajectory(NamedTuple):
@@ -179,7 +178,13 @@ def step_adam(
 
         return param_new, m_t, v_t
 
-    new_params, m_t, v_t = jax.tree.map(on_leafes, params, grads, state.m_t, state.v_t)
+    # new_params, m_t, v_t = jax.tree.map(on_leafes, params, grads, state.m_t, state.v_t)
+    ret = jax.tree.map(on_leafes, params, grads, state.m_t, state.v_t)
+    new_params, m_t, v_t = jax.tree.transpose(
+        outer_treedef=jax.tree.structure(params),
+        inner_treedef=jax.tree.structure((0, 0, 0)),
+        pytree_to_transpose=ret,
+    )
 
     return new_params, AdamState(m_t=m_t, v_t=v_t, t=t)
 
@@ -270,6 +275,9 @@ class train_config(NamedTuple):
     batch_size: int
     num_batches: int
     num_epochs: int
+    adam_beta_1: float
+    adam_beta_2: float
+    adam_epsilon: float
 
 
 def normalize_advantages(advantages: jax.Array, mask) -> jax.Array:
@@ -288,6 +296,8 @@ def train(params: Params, config: train_config, key) -> Params:
         # wind_power=15.0,
         # turbulence_power=1.5,
     )
+
+    adam_state = init_adam(params)
 
     for batch in range(config.num_batches):
         key, subkey = random.split(key)
@@ -341,7 +351,15 @@ def train(params: Params, config: train_config, key) -> Params:
             loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
             print(loss)
 
-            params = SGD(params, grads, config.learning_rate)
+            params, adam_state = step_adam(
+                params,
+                grads,
+                adam_state,
+                config.adam_beta_1,
+                config.adam_beta_2,
+                config.adam_epsilon,
+                config.learning_rate,
+            )
 
     return params
 
@@ -404,6 +422,9 @@ config = train_config(
     batch_size=64,
     num_batches=300,
     num_epochs=4,
+    adam_beta_1=0.9,
+    adam_beta_2=0.999,
+    adam_epsilon=1e-08,
 )
 
 print("Training on " + jax.default_backend())
