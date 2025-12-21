@@ -218,7 +218,7 @@ def loss_fn(
     )
     value_loss_val = value_loss_t(returns, values)
 
-    return (0.5 * value_loss_val - policy_loss_val), mask
+    return 0.5 * value_loss_val - policy_loss_val
 
 
 class train_config(NamedTuple):
@@ -283,7 +283,7 @@ def train(params: Params, config: train_config, key) -> Params:
         for epoch in range(config.num_epochs):
 
             def losses_fn(taus, params) -> jax.Array:
-                losses, masks = jax.vmap(
+                losses = jax.vmap(
                     loss_fn,
                     in_axes=(None, 0, None, 0, 0),
                 )(
@@ -294,7 +294,7 @@ def train(params: Params, config: train_config, key) -> Params:
                     returns_t,
                 )
 
-                loss = jnp.sum(masks * losses) / (jnp.sum(masks) + 1e-8)
+                loss = jnp.sum(mask * losses) / (jnp.sum(mask) + 1e-8)
 
                 return loss
 
