@@ -15,9 +15,6 @@ import numpy as np
 from functools import partial
 import sys
 
-#!pip install swig
-#!pip install "gymnasium[box2d]"
-
 
 def relu(x: jax.Array) -> jax.Array:
     return jnp.maximum(0, x)
@@ -147,7 +144,7 @@ def SGD(params, grads, lr) -> Params:
     return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
 
 
-def advantage(values, rewards, lam, dones, gamma) -> jax.Array:
+def advantage_t(values, rewards, lam, dones, gamma) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
     So we could do
@@ -158,14 +155,13 @@ def advantage(values, rewards, lam, dones, gamma) -> jax.Array:
 
     values_p1 = jnp.concatenate([values[1:], jnp.zeros([1])])
 
-    delta = rewards + gamma * values_p1 - values
+    delta_t = rewards + gamma * values_p1 - values
+    delta_t = delta_t * mask
 
-    advantage = delta * mask
-
-    return advantage
+    return delta_t
 
 
-def value_loss(returns, values) -> jax.Array:
+def value_loss_t(returns, values) -> jax.Array:
     r"""
     L = 1/N * sum_t (G_t - V_t)^2,
     where N := |\tau|
@@ -177,7 +173,7 @@ def value_loss(returns, values) -> jax.Array:
     return (returns - values) ** 2
 
 
-def policy_loss(
+def policy_loss_t(
     old_log_probs, new_log_probs, advantages, mask, clip_epsilon
 ) -> jax.Array:
     r"""
@@ -212,10 +208,10 @@ def loss_fn(
     old_log_probs = jnp.take_along_axis(old_probs, actions_indices, axis=-1).squeeze(-1)
     new_log_probs = jnp.take_along_axis(new_probs, actions_indices, axis=-1).squeeze(-1)
 
-    policy_loss_val = policy_loss(
+    policy_loss_val = policy_loss_t(
         old_log_probs, new_log_probs, advantages, mask, clip_epsilon
     )
-    value_loss_val = value_loss(returns, values)
+    value_loss_val = value_loss_t(returns, values)
 
     return (0.5 * value_loss_val - policy_loss_val), mask
 
@@ -261,7 +257,7 @@ def train(params: Params, config: train_config, key) -> Params:
             # instead of on just a minibatch
 
             # calculate advantages
-            advantages = jax.vmap(advantage, in_axes=(0, 0, None, 0, None))(
+            advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None))(
                 trajectories.values,
                 trajectories.rewards,
                 config.lam,
