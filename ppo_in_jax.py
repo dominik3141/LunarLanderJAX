@@ -13,6 +13,7 @@ from jax import random
 import gymnasium as gym
 import numpy as np
 from functools import partial
+import sys
 
 #!pip install swig
 #!pip install "gymnasium[box2d]"
@@ -232,9 +233,9 @@ class train_config(NamedTuple):
 
 def normalize_advantages(advantages: jax.Array, mask) -> jax.Array:
     mean = jnp.sum(advantages) / (jnp.sum(mask) + 1e-8)
-    std = (jnp.sum((advantages - mean) ** 2) / jnp.sum(mask)) ** (1 / 2)
+    std = jnp.sqrt(jnp.sum(((advantages - mean) * mask) ** 2) / jnp.sum(mask))
 
-    return (advantages - mean) / (std + 1e-8)
+    return ((advantages - mean) * mask) / (std + 1e-8)
 
 
 def train(params: Params, config: train_config, key) -> Params:
@@ -278,10 +279,9 @@ def train(params: Params, config: train_config, key) -> Params:
                         config.gamma,
                         config.lam,
                         config.clip_epsilon,
-                        advantages,
                     ),
-                    in_axes=(None, 0),
-                )(params, taus)
+                    in_axes=(0, None, 0),
+                )(advantages, params, taus)
 
                 loss = jnp.sum(masks * losses) / (jnp.sum(masks) + 1e-8)
 
@@ -295,6 +295,34 @@ def train(params: Params, config: train_config, key) -> Params:
     return params
 
 
+def wait_for_space():
+    print("\n" + "=" * 40)
+    print("TRAINING COMPLETE")
+    print("Press SPACE to start the visualization...")
+    print("=" * 40)
+
+    try:
+        import tty, termios
+
+        fd = sys.stdin.fileno()
+        old_settings = termios.tcgetattr(fd)
+        try:
+            tty.setraw(sys.stdin.fileno())
+            while True:
+                char = sys.stdin.read(1)
+                if char == " ":
+                    break
+                if char == "\r" or char == "\n":  # Also allow Enter
+                    break
+                if char == "\x03":  # Ctrl+C
+                    raise KeyboardInterrupt
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    except (ImportError, Exception):
+        # Fallback for environments where tty/termios aren't available
+        input("Press Enter to continue...")
+
+
 def play_and_display(key, params: Params, max_episode_length):
     env = gym.make(
         "LunarLander-v3",
@@ -306,7 +334,9 @@ def play_and_display(key, params: Params, max_episode_length):
         render_mode="human",
     )
 
-    collect_trajectory(env, params, max_episode_length, key)
+    tau = collect_trajectory(env, params, max_episode_length, key)
+    total_reward = np.sum(tau.rewards[~tau.dones.astype(bool)])
+    print(f"\nEpisode finished. Total Reward: {total_reward:.2f}")
 
 
 """### Testing space"""
@@ -332,6 +362,8 @@ initial_params = init_params(subkey, 8, 4)
 
 key, subkey = random.split(key)
 params = train(initial_params, config, subkey)
+
+wait_for_space()
 
 key, subkey = random.split(key)
 play_and_display(subkey, params, config.max_episode_length)
