@@ -144,7 +144,7 @@ def SGD(params, grads, lr) -> Params:
     return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
 
 
-def advantage_t(values_t, rewards_t, lam, dones_t, gamma, returns_t) -> jax.Array:
+def advantage_t(values_t, rewards_t, lam, dones_t, gamma) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
     """
@@ -259,6 +259,8 @@ def train(params: Params, config: train_config, key) -> Params:
         trajectories = jax.tree.map(lambda *xs: jnp.stack(xs), *trajectories)
 
         for epoch in range(config.num_epochs):
+            mask = 1 - trajectories.dones
+
             # shuffle trajectories
             # doesn't make sense as long as our gradient is based on all trajectories
             # instead of on just a minibatch
@@ -266,19 +268,17 @@ def train(params: Params, config: train_config, key) -> Params:
             returns_t = jax.vmap(
                 return_t,
                 in_axes=(0, 0, None),
-            )(trajectories.rewards, trajectories.dones, config.gamma)
+            )(trajectories.rewards, mask, config.gamma)
 
             # calculate advantages
-            advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None, 0))(
+            advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None))(
                 trajectories.values,
                 trajectories.rewards,
                 config.lam,
                 trajectories.dones,
                 config.gamma,
-                returns_t,
             )
             # normalize advantages
-            mask = 1 - trajectories.dones
             advantages = normalize_advantages(advantages, mask)
 
             def losses_fn(taus, params) -> jax.Array:
