@@ -193,8 +193,6 @@ def policy_loss_t(
 
 
 def loss_fn(
-    gamma,
-    lam,
     clip_epsilon,
     advantages,
     params: Params,
@@ -287,10 +285,8 @@ def train(params: Params, config: train_config, key) -> Params:
             def losses_fn(taus, params) -> jax.Array:
                 losses, masks = jax.vmap(
                     loss_fn,
-                    in_axes=(None, None, None, 0, None, 0, 0),
+                    in_axes=(None, 0, None, 0, 0),
                 )(
-                    config.gamma,
-                    config.lam,
                     config.clip_epsilon,
                     advantages,
                     params,
