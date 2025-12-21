@@ -356,14 +356,14 @@ key = random.key(42)
 
 # CONFIG
 config = train_config(
-    max_episode_length=300,
+    max_episode_length=1000,
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
     learning_rate=0.0003,
-    batch_size=16,
-    num_batches=100,
-    num_epochs=30,
+    batch_size=64,
+    num_batches=300,
+    num_epochs=4,
 )
 
 print("Training on " + jax.default_backend())
