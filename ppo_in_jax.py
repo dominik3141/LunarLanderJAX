@@ -152,9 +152,9 @@ class AdamState(NamedTuple):
 
 
 def init_adam(params: Params) -> AdamState:
-    m_t = jax.tree.map((lambda param: jnp.zeros(param.shape)), params)
+    m_t = jax.tree.map((lambda param: jnp.zeros_like(param)), params)
 
-    v_t = jax.tree.map((lambda param: jnp.zeros(param.shape)), params)
+    v_t = jax.tree.map((lambda param: jnp.zeros_like(param)), params)
 
     return AdamState(m_t=m_t, v_t=v_t, t=jnp.array(0))
 
@@ -165,29 +165,21 @@ def step_adam(
     # we need the newest timestep for all calculations
     t = state.t + 1
 
-    m_t = jax.tree.map(
-        (lambda m_t_m1, g_t: beta_1 * m_t_m1 + (1 - beta_1) * g_t), state.m_t, grads
-    )
+    def on_leafes(param, grad, m_t_m1, v_t_m1):
+        # update components
+        m_t = beta_1 * m_t_m1 + (1 - beta_1) * grad
+        v_t = beta_2 * v_t_m1 + (1 - beta_2) * jnp.square(grad)
 
-    v_t = jax.tree.map(
-        (lambda v_t_m1, g_t: beta_2 * v_t_m1 + (1 - beta_2) * jnp.square(g_t)),
-        state.v_t,
-        grads,
-    )
+        # bias correction
+        m_hat_t = m_t / (1 - jnp.power(beta_1, t))
+        v_hat_t = v_t / (1 - jnp.power(beta_2, t))
 
-    m_head_t = jax.tree.map(lambda m_t_leaf: m_t_leaf / (1 - jnp.power(beta_1, t)), m_t)
+        # update parameters
+        param_new = param - alpha * (m_hat_t / (jnp.sqrt(v_hat_t) + epsilon))
 
-    v_head_t = jax.tree.map(lambda v_t_leaf: v_t_leaf / (1 - jnp.power(beta_2, t)), v_t)
+        return param_new, m_t, v_t
 
-    new_params = jax.tree.map(
-        (
-            lambda param, m_head_t, v_head_t: param
-            - alpha * (m_head_t / (jnp.sqrt(v_head_t) + epsilon))
-        ),
-        params,
-        m_head_t,
-        v_head_t,
-    )
+    new_params, m_t, v_t = jax.tree.map(on_leafes, params, grads, state.m_t, state.v_t)
 
     return new_params, AdamState(m_t=m_t, v_t=v_t, t=t)
 
