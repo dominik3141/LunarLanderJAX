@@ -144,18 +144,18 @@ def SGD(params, grads, lr) -> Params:
     return jax.tree.map((lambda param, grad: param - lr * grad), params, grads)
 
 
-def advantage_t(values, rewards, lam, dones, gamma) -> jax.Array:
+def advantage_t(values_t, rewards_t, lam, dones_t, gamma, returns_t) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
     So we could do
     A_t = (V_{t+1} - (V_t + R_t))
     which would be the completely bootstrapped advantage.
     """
-    mask = 1 - dones
+    mask = 1 - dones_t
 
-    values_p1 = jnp.concatenate([values[1:], jnp.zeros([1])])
+    values_p1 = jnp.concatenate([values_t[1:], jnp.zeros([1])])
 
-    delta_t = rewards + gamma * values_p1 - values
+    delta_t = (rewards_t + gamma * (lam * values_p1 + (1 - lam) * returns_t)) - values_t
     delta_t = delta_t * mask
 
     return delta_t
@@ -190,14 +190,18 @@ def policy_loss_t(
 
 
 def loss_fn(
-    gamma, lam, clip_epsilon, advantages, params: Params, tau: Trajectory
+    gamma,
+    lam,
+    clip_epsilon,
+    advantages,
+    params: Params,
+    tau: Trajectory,
+    returns: jax.Array,
 ) -> jax.Array:
     r"""
     Calculate the loss for a given trajectory and parameters.
     """
     mask = 1 - tau.dones
-
-    returns = return_t(tau.rewards, mask, gamma)
 
     logits, values = jax.vmap(partial(forward, params))(tau.observations)
 
@@ -256,13 +260,16 @@ def train(params: Params, config: train_config, key) -> Params:
             # doesn't make sense as long as our gradient is based on all trajectories
             # instead of on just a minibatch
 
+            returns_t = return_t(trajectories.rewards, trajectories.dones, config.gamma)
+
             # calculate advantages
-            advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None))(
+            advantages = jax.vmap(advantage_t, in_axes=(0, 0, None, 0, None, 0))(
                 trajectories.values,
                 trajectories.rewards,
                 config.lam,
                 trajectories.dones,
                 config.gamma,
+                returns_t,
             )
             # normalize advantages
             mask = 1 - trajectories.dones
@@ -276,8 +283,8 @@ def train(params: Params, config: train_config, key) -> Params:
                         config.lam,
                         config.clip_epsilon,
                     ),
-                    in_axes=(0, None, 0),
-                )(advantages, params, taus)
+                    in_axes=(0, None, 0, 0),
+                )(advantages, params, taus, returns_t)
 
                 loss = jnp.sum(masks * losses) / (jnp.sum(masks) + 1e-8)
 
