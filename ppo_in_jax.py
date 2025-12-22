@@ -118,6 +118,7 @@ def collect_batch(
     return taus
 
 
+@jax.jit
 def return_t(rewards, mask, gamma) -> jax.Array:
     r"""
     We want to calculate the discounted return after timestep t, so
@@ -189,6 +190,7 @@ def step_adam(
     return new_params, AdamState(m_t=m_t, v_t=v_t, t=t)
 
 
+@jax.jit
 def advantage_t(values_t, rewards_t, lam, dones_t, gamma) -> jax.Array:
     r"""
     Should measure how much we did better than the value function predicted.
