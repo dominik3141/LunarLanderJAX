@@ -140,14 +140,12 @@ def return_t(rewards, mask, gamma) -> jax.Array:
     recursive formula
     G_t = R_t + \gamma G_{t+1}
     """
-    N = rewards.shape[0]
-
-    rewards_reversed = rewards[::-1]
-
     _, G_t = jax.lax.scan(
-        (lambda G_p1, R: (R + gamma * G_p1, R + gamma * G_p1)), 0.0, rewards_reversed
+        (lambda G_p1, R: (R + gamma * G_p1, R + gamma * G_p1)),
+        0.0,
+        rewards,
+        reverse=True,
     )
-    G_t = G_t[::-1]
 
     G_t = G_t * mask  # apply masking
 
@@ -450,8 +448,8 @@ config = train_config(
     clip_epsilon=0.2,
     learning_rate=0.001,
     batch_size=64,
-    num_batches=300,
-    num_epochs=4,
+    num_batches=100,
+    num_epochs=8,
     adam_beta_1=0.9,
     adam_beta_2=0.999,
     adam_epsilon=1e-08,
