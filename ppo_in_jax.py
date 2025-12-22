@@ -35,7 +35,6 @@ def init_params(key, obs_dims, action_dims):
 
     key, *keys = random.split(key, 10)
 
-    # He-style or similar initialization is generally better, but even a small scale helps
     return {
         "w1": he.normal(keys[0], (obs_dims, 128)),
         "b1": jnp.zeros(128),
