@@ -27,22 +27,25 @@ Params = dict[str, jax.Array]
 
 
 def init_params(key, obs_dims, action_dims):
-    # Use a smaller scale for initialization to prevent large initial logits
-    scale = 0.01
+    def he_normal(key, shape):
+        # n_in is the first dimension in (in_features, out_features)
+        fan_in = shape[0]
+        std = jnp.sqrt(2.0 / fan_in)
+        return std * random.normal(key, shape)
 
     key, *keys = random.split(key, 10)
 
     # He-style or similar initialization is generally better, but even a small scale helps
     return {
-        "w1": scale * random.normal(keys[0], (obs_dims, 128)),
+        "w1": he.normal(keys[0], (obs_dims, 128)),
         "b1": jnp.zeros(128),
-        "w2": scale * random.normal(keys[2], (128, 128)),
+        "w2": he.normal(keys[2], (128, 128)),
         "b2": jnp.zeros(128),
         # policy head
-        "w_pol_head": scale * random.normal(keys[4], (128, action_dims)),
+        "w_pol_head": he.normal(keys[4], (128, action_dims)),
         "b_pol_head": jnp.zeros(action_dims),
         # action head
-        "w_value_head": scale * random.normal(keys[6], (128, 1)),
+        "w_value_head": he.normal(keys[6], (128, 1)),
         "b_value_head": jnp.zeros(1),
     }
 
@@ -375,6 +378,9 @@ def train(params: Params, config: train_config, key) -> Params:
             learn_fn, (params, adam_state), jnp.arange(0, config.num_epochs)
         )
 
+        params = final_params
+        adam_state = final_adam_state
+
     return params
 
 
@@ -432,7 +438,8 @@ config = train_config(
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
-    learning_rate=0.0003,
+    # learning_rate=0.0003,
+    learning_rate=0.001,
     batch_size=64,
     num_batches=300,
     num_epochs=4,
