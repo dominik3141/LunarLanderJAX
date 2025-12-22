@@ -95,7 +95,7 @@ def collect_trajectory(env, params: Params, max_episode_length, key) -> Trajecto
         tau.actions[k] = action
 
         observation, reward, terminated, truncated, info = env.step(action)
-        tau.rewards[k] = reward
+        tau.rewards[k] = 0.1 * reward  # scaled reward
 
         if terminated or truncated:
             tau.dones[k + 1 :] = True
