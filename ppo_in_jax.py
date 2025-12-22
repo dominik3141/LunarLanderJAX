@@ -287,6 +287,42 @@ def normalize_advantages(advantages: jax.Array, mask) -> jax.Array:
     return ((advantages - mean) * mask) / (std + 1e-8)
 
 
+def learn_from_trajectories(
+    advantages, returns_t, config, mask, trajectories, train_state, t
+):
+    params, adam_state = train_state
+
+    def losses_fn(taus, params) -> jax.Array:
+        losses = jax.vmap(
+            loss_fn,
+            in_axes=(None, 0, None, 0, 0),
+        )(
+            config.clip_epsilon,
+            advantages,
+            params,
+            taus,
+            returns_t,
+        )
+
+        loss = jnp.sum(mask * losses) / (jnp.sum(mask) + 1e-8)
+
+        return loss
+
+    loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
+
+    params, adam_state = step_adam(
+        params,
+        grads,
+        adam_state,
+        config.adam_beta_1,
+        config.adam_beta_2,
+        config.adam_epsilon,
+        config.learning_rate,
+    )
+
+    return (params, adam_state), loss
+
+
 def train(params: Params, config: train_config, key) -> Params:
     env = gym.make(
         "LunarLander-v3",
@@ -310,7 +346,7 @@ def train(params: Params, config: train_config, key) -> Params:
 
         # calculate and print average reward
         avg_reward = jnp.sum(trajectories.rewards) / (jnp.sum(mask) + 1e-8)
-        print(f"Batch {batch}: Average reward = {avg_reward}")
+        print(f"Batch {batch}: Average reward during collection = {avg_reward}")
 
         # calculate returns
         returns_t = jax.vmap(
@@ -330,36 +366,12 @@ def train(params: Params, config: train_config, key) -> Params:
         advantages = normalize_advantages(advantages, mask)
 
         # LEARN MULTIPLE TIMES FROM SAME TRAJECTORIES
-        for epoch in range(config.num_epochs):
-
-            def losses_fn(taus, params) -> jax.Array:
-                losses = jax.vmap(
-                    loss_fn,
-                    in_axes=(None, 0, None, 0, 0),
-                )(
-                    config.clip_epsilon,
-                    advantages,
-                    params,
-                    taus,
-                    returns_t,
-                )
-
-                loss = jnp.sum(mask * losses) / (jnp.sum(mask) + 1e-8)
-
-                return loss
-
-            loss, grads = jax.value_and_grad(losses_fn, argnums=1)(trajectories, params)
-            print(loss)
-
-            params, adam_state = step_adam(
-                params,
-                grads,
-                adam_state,
-                config.adam_beta_1,
-                config.adam_beta_2,
-                config.adam_epsilon,
-                config.learning_rate,
-            )
+        learn_fn = partial(
+            learn_from_trajectories, advantages, returns_t, config, mask, trajectories
+        )
+        (final_params, final_adam_state), losses = jax.lax.scan(
+            learn_fn, (params, adam_state), jnp.arange(0, config.num_epochs)
+        )
 
     return params
 
