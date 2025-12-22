@@ -36,15 +36,15 @@ def init_params(key, obs_dims, action_dims):
     key, *keys = random.split(key, 10)
 
     return {
-        "w1": he.normal(keys[0], (obs_dims, 128)),
+        "w1": he_normal(keys[0], (obs_dims, 128)),
         "b1": jnp.zeros(128),
-        "w2": he.normal(keys[2], (128, 128)),
+        "w2": he_normal(keys[2], (128, 128)),
         "b2": jnp.zeros(128),
         # policy head
-        "w_pol_head": he.normal(keys[4], (128, action_dims)),
+        "w_pol_head": he_normal(keys[4], (128, action_dims)),
         "b_pol_head": jnp.zeros(action_dims),
         # action head
-        "w_value_head": he.normal(keys[6], (128, 1)),
+        "w_value_head": he_normal(keys[6], (128, 1)),
         "b_value_head": jnp.zeros(1),
     }
 
@@ -57,6 +57,17 @@ def forward(params, x) -> tuple[jax.Array, jax.Array]:
     value_out = l2 @ params["w_value_head"] + params["b_value_head"]
 
     return policy_out, value_out.squeeze(-1)
+
+
+def save_params_numpy(params: Params, path: str) -> None:
+    # **params unpacks the dict into keyword arguments for npz
+    np.savez(path, **params)
+
+
+def load_params_numpy(path: str) -> Params:
+    with np.load(path) as data:
+        # Convert back to jax.Arrays
+        return {key: jnp.array(val) for key, val in data.items()}
 
 
 class Trajectory(NamedTuple):
@@ -437,7 +448,6 @@ config = train_config(
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
-    # learning_rate=0.0003,
     learning_rate=0.001,
     batch_size=64,
     num_batches=300,
@@ -454,6 +464,10 @@ initial_params = init_params(subkey, 8, 4)
 
 key, subkey = random.split(key)
 params = train(initial_params, config, subkey)
+
+# save parameters of the trained model
+save_params_numpy(params, "trained_parameters.npz")
+
 
 wait_for_space()
 
