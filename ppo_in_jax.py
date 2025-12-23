@@ -407,6 +407,8 @@ def train(params: Params, config: train_config, key) -> Params:
         params = final_params
         adam_state = final_adam_state
 
+    env.close()
+
     return params
 
 
@@ -452,6 +454,7 @@ def play_and_display(key, params: Params, max_episode_length):
     tau = collect_trajectory(env, params, max_episode_length, key)
     total_reward = np.sum(tau.rewards[~tau.dones.astype(bool)])
     print(f"\nEpisode finished. Total Reward: {total_reward:.2f}")
+    env.close()
 
 
 """### Testing space"""
