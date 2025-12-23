@@ -377,7 +377,10 @@ def train(params: Params, config: train_config, key) -> Params:
 
         # calculate and print average reward
         avg_reward = jnp.sum(trajectories.rewards) / config.num_batches
-        print(f"Batch {batch}: Average reward during collection = {10 * avg_reward}")
+        avg_length = jnp.sum(mask) / config.num_batches
+        print(
+            f"Batch {batch}:\t\t Average reward during collection = {10 * avg_reward:.5f}\t\taverage length = {avg_length:.2f}"
+        )
 
         # calculate returns
         returns_t = jax.vmap(
