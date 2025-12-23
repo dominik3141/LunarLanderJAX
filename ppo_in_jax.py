@@ -377,7 +377,7 @@ def train(params: Params, config: train_config, key) -> Params:
 
         # calculate and print average reward
         avg_reward = jnp.sum(trajectories.rewards) / (jnp.sum(mask) + 1e-8)
-        print(f"Batch {batch}: Average reward during collection = {avg_reward}")
+        print(f"Batch {batch}: Average reward during collection = {10 * avg_reward}")
 
         # calculate returns
         returns_t = jax.vmap(
@@ -453,7 +453,7 @@ def play_and_display(key, params: Params, max_episode_length):
 
     tau = collect_trajectory(env, params, max_episode_length, key)
     total_reward = np.sum(tau.rewards[~tau.dones.astype(bool)])
-    print(f"\nEpisode finished. Total Reward: {total_reward:.2f}")
+    print(f"\nEpisode finished. Total Reward: {10 * total_reward:.2f}")
     env.close()
 
 
@@ -488,6 +488,7 @@ params = train(initial_params, config, subkey)
 # save parameters of the trained model
 save_params_numpy(params, "trained_parameters.npz")
 
+# params = load_params_numpy("trained_parameters.npz")
 
 wait_for_space()
 
