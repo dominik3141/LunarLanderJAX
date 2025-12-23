@@ -247,7 +247,17 @@ def policy_loss_t(
     surr1 = r * advantages
     surr2 = jnp.clip(r, min=1 - clip_epsilon, max=1 + clip_epsilon) * advantages
 
-    return jnp.minimum(surr1, surr2)
+    return -jnp.minimum(surr1, surr2)
+
+
+def entropy_loss(log_probs) -> jax.Array:
+    r"""
+    The entropy of a trajectory is defined as
+    H(\tau, \pi) = - \sum_t \pi(a_t, s_t) * log(\pi(a_t, s_t))
+
+    We will return an entropy loss per transition and then sum after the vmap
+    """
+    return jnp.sum(jnp.exp(log_probs) * log_probs, axis=-1)
 
 
 def loss_fn(
@@ -256,6 +266,7 @@ def loss_fn(
     params: Params,
     tau: Trajectory,
     returns: jax.Array,
+    entropy_loss_coef,
 ) -> jax.Array:
     r"""
     Calculate the loss for a given trajectory and parameters.
@@ -264,19 +275,24 @@ def loss_fn(
 
     logits, values = jax.vmap(partial(forward, params))(tau.observations)
 
-    old_probs = jax.nn.log_softmax(tau.logits)
-    new_probs = jax.nn.log_softmax(logits)
+    old_log_probs = jax.nn.log_softmax(tau.logits)
+    new_log_probs = jax.nn.log_softmax(logits)
 
     actions_indices = jnp.expand_dims(tau.actions, axis=-1)
-    old_log_probs = jnp.take_along_axis(old_probs, actions_indices, axis=-1).squeeze(-1)
-    new_log_probs = jnp.take_along_axis(new_probs, actions_indices, axis=-1).squeeze(-1)
+    old_log_probs_taken = jnp.take_along_axis(
+        old_log_probs, actions_indices, axis=-1
+    ).squeeze(-1)
+    new_log_probs_taken = jnp.take_along_axis(
+        new_log_probs, actions_indices, axis=-1
+    ).squeeze(-1)
 
+    entropy_loss_val = entropy_loss(new_log_probs)
     policy_loss_val = policy_loss_t(
-        old_log_probs, new_log_probs, advantages, mask, clip_epsilon
+        old_log_probs_taken, new_log_probs_taken, advantages, mask, clip_epsilon
     )
     value_loss_val = value_loss_t(returns, values)
 
-    return 0.5 * value_loss_val - policy_loss_val
+    return 0.5 * value_loss_val + policy_loss_val + entropy_loss_coef * entropy_loss_val
 
 
 class train_config(NamedTuple):
@@ -285,6 +301,7 @@ class train_config(NamedTuple):
     lam: float
     clip_epsilon: float
     learning_rate: float
+    entropy_loss_coef: float
     batch_size: int
     num_batches: int
     num_epochs: int
@@ -308,13 +325,14 @@ def learn_from_trajectories(
     def losses_fn(taus, params) -> jax.Array:
         losses = jax.vmap(
             loss_fn,
-            in_axes=(None, 0, None, 0, 0),
+            in_axes=(None, 0, None, 0, 0, None),
         )(
             config.clip_epsilon,
             advantages,
             params,
             taus,
             returns_t,
+            config.entropy_loss_coef,
         )
 
         loss = jnp.sum(mask * losses) / (jnp.sum(mask) + 1e-8)
@@ -447,6 +465,7 @@ config = train_config(
     lam=0.95,
     clip_epsilon=0.2,
     learning_rate=0.001,
+    entropy_loss_coef=0.1,
     batch_size=64,
     num_batches=100,
     num_epochs=8,
