@@ -376,7 +376,7 @@ def train(params: Params, config: train_config, key) -> Params:
         mask = 1 - trajectories.dones
 
         # calculate and print average reward
-        avg_reward = jnp.sum(trajectories.rewards) / (jnp.sum(mask) + 1e-8)
+        avg_reward = jnp.sum(trajectories.rewards) / config.num_batches
         print(f"Batch {batch}: Average reward during collection = {10 * avg_reward}")
 
         # calculate returns
@@ -467,7 +467,7 @@ config = train_config(
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
-    learning_rate=0.001,
+    learning_rate=0.01,
     entropy_loss_coef=0.1,
     batch_size=64,
     num_batches=100,
