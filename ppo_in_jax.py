@@ -470,8 +470,8 @@ config = train_config(
     gamma=0.99,
     lam=0.95,
     clip_epsilon=0.2,
-    learning_rate=0.01,
-    entropy_loss_coef=0.1,
+    learning_rate=0.005,
+    entropy_loss_coef=0.01,
     batch_size=64,
     num_batches=100,
     num_epochs=8,
@@ -480,18 +480,20 @@ config = train_config(
     adam_epsilon=1e-08,
 )
 
-print("Training on " + jax.default_backend())
+# print("Training on " + jax.default_backend())
 
-key, subkey = random.split(key)
-initial_params = init_params(subkey, 8, 4)
+# key, subkey = random.split(key)
+# # initial_params = init_params(subkey, 8, 4)
+# initial_params = load_params_numpy("trained_parameters.npz")
 
-key, subkey = random.split(key)
-params = train(initial_params, config, subkey)
+# key, subkey = random.split(key)
+# params = train(initial_params, config, subkey)
 
-# save parameters of the trained model
-save_params_numpy(params, "trained_parameters.npz")
+# # save parameters of the trained model
+# save_params_numpy(params, "trained_parameters.npz")
 
-# params = load_params_numpy("trained_parameters.npz")
+
+params = load_params_numpy("trained_parameters.npz")
 
 wait_for_space()
 
