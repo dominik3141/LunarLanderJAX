@@ -7,3 +7,4 @@ No weird object-oriented ugliness.
 ## Next steps
 
 - Port the Lunar Lander environment to JAX
+- Find a way to avoid the forward pass on masked timesteps (without making the logic more complicated)
